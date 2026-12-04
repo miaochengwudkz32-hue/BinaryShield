@@ -20,7 +20,7 @@ $here       = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo       = (Resolve-Path (Join-Path $here "..\..")).Path
 $fixtureSrc = Join-Path $here "module_2a_fixture\Sample"
 $moduleExe  = Join-Path $repo "src\dotnet\module_2a\module_2a.exe"
-$rxPattern  = '^(Avalonia|CompiledAvaloniaXaml)(\..*)?$'
+$rxPattern  = '^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z'
 
 # ---------- prerequisites ----------
 if (-not $ObfuscarDll -or -not (Test-Path -LiteralPath $ObfuscarDll)) {
@@ -210,7 +210,7 @@ function New-Manifest {
     return @{
         tool = "BinaryShield"; module = "1a"; schemaVersion = $schema
         input = $input
-        assemblies = @( @{ fullName = "Sample, Version=1.0.0.0"; modules = @( @{ name = "Sample.dll"; types = $list } ) } )
+        assemblies = @( @{ fullName = "Sample, Version=1.0.0.0"; modules = @( @{ name = (Split-Path -Leaf $inputPath); types = $list } ) } )
         summary = @{ typeCount = $list.Count; methodCount = 0; stringLiteralCount = 0; skippedTypeCount = $skipCount }
     }
 }
@@ -420,6 +420,83 @@ if (-not $moduleBuilt) {
     $after26 = [IO.File]::ReadAllBytes($in26) -join ","
     Check "A" "A26 config path equals input file: exit 64, input unchanged" (($r.Code -eq 64) -and ($before26 -ceq $after26)) "exit $($r.Code)"
 
+    # Added after the 2026-11-20 cross-review. Each case below pins one of the new rules.
+
+    # A27: 1A says skip:false, but the SkipNamespace rule covers the namespace (reverse check).
+    $d = Join-Path $aRoot "a27"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    Write-Manifest $man (New-Manifest -inputPath $dummyIn -types @(@{ ns = "Avalonia.Controls"; name = "Foo"; skip = $false }, @{ ns = "MyApp"; name = "Program"; skip = $false }))
+    $r = Invoke-Module $man $cfg
+    Check "A" "A27 skip:false type inside the rule (Avalonia.Controls): exit 65, no config (reverse check)" (($r.Code -eq 65) -and (-not (Test-Path -LiteralPath $cfg))) "exit $($r.Code)"
+
+    # A28: a namespace containing a newline is rejected by the format check (the \z anchor is a second line of defence).
+    $d = Join-Path $aRoot "a28"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    Write-Manifest $man (New-Manifest -inputPath $dummyIn -types @(@{ ns = "Avalonia`n"; name = "Foo"; skip = $true }))
+    $r = Invoke-Module $man $cfg
+    Check "A" "A28 namespace 'Avalonia' + newline (skip:true): exit 65, no config" (($r.Code -eq 65) -and (-not (Test-Path -LiteralPath $cfg))) "exit $($r.Code)"
+
+    # A29: namespaces with a doubled dot or a trailing dot are rejected, whatever the skip value.
+    $d = Join-Path $aRoot "a29"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    Write-Manifest $man (New-Manifest -inputPath $dummyIn -types @(@{ ns = "MyApp..Bad"; name = "X"; skip = $false }))
+    $r1 = Invoke-Module $man $cfg
+    Write-Manifest $man (New-Manifest -inputPath $dummyIn -types @(@{ ns = "MyApp."; name = "X"; skip = $false }))
+    $r2 = Invoke-Module $man $cfg
+    Check "A" "A29 namespaces 'MyApp..Bad' and 'MyApp.' rejected: exit 65, no config" (($r1.Code -eq 65) -and ($r2.Code -eq 65) -and (-not (Test-Path -LiteralPath $cfg))) "exit $($r1.Code) / $($r2.Code)"
+
+    # A30: the target program is inside the output folder (protected\): refuse before anything is written.
+    $d = Join-Path $aRoot "a30"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    $inProt = Join-Path $d "protected\Sample.dll"
+    Write-Text $inProt "ORIGINAL-INPUT"
+    Write-Manifest $man (New-Manifest -inputPath $inProt -types $typesStd)
+    $before30 = [IO.File]::ReadAllBytes($inProt) -join ","
+    $r = Invoke-Module $man $cfg
+    $after30 = [IO.File]::ReadAllBytes($inProt) -join ","
+    Check "A" "A30 target inside the output folder (protected\): exit 64, target unchanged, no config" (($r.Code -eq 64) -and ($before30 -ceq $after30) -and (-not (Test-Path -LiteralPath $cfg))) "exit $($r.Code)"
+
+    # A31: the manifest's module name must match the target file name (the manifest describes another file).
+    $d = Join-Path $aRoot "a31"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    $m31 = New-Manifest -inputPath $dummyIn -types $typesStd
+    $m31.assemblies[0].modules[0].name = "Other.dll"
+    Write-Manifest $man $m31
+    $r = Invoke-Module $man $cfg
+    Check "A" "A31 module name differs from the target file name: exit 65, no config" (($r.Code -eq 65) -and (-not (Test-Path -LiteralPath $cfg))) "exit $($r.Code)"
+
+    # A32: a module whose name is not the target's is ignored, even if it contains a skip:true Avalonia type.
+    $d = Join-Path $aRoot "a32"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    $m32 = New-Manifest -inputPath $dummyIn -types $typesStd
+    $m32.assemblies[0].modules += @{ name = "Other.dll"; types = @( @{ namespace = "Avalonia.Other"; name = "X"; fullName = "Avalonia.Other.X"; isNested = $false; skip = $true; methods = @() } ) }
+    Write-Manifest $man $m32
+    $r = Invoke-Module $man $cfg
+    $okOther = $false
+    if (Test-Path -LiteralPath $cfg) {
+        $doc32 = Get-Doc $cfg
+        $c32 = (@($doc32.SelectNodes("//comment()")) | ForEach-Object { $_.Value }) -join " "
+        $okOther = ($c32 -match 'Avalonia\.Controls') -and (-not ($c32 -match 'Avalonia\.Other'))
+    }
+    Check "A" "A32 type in another module (Other.dll) is ignored: exit 0, comment lists only the target's namespaces" (($r.Code -eq 0) -and $okOther) "exit $($r.Code)"
+
+    # A33: an invalid UTF-8 byte inside a JSON string is rejected (no silent replacement). A33b is the same file with a valid byte.
+    $d = Join-Path $aRoot "a33"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+    $json33 = (New-Manifest -inputPath $dummyIn -types $typesStd | ConvertTo-Json -Depth 12).Replace('"tool"', '"note": "AB", "tool"')
+    $bytes33 = [Text.Encoding]::UTF8.GetBytes($json33)
+    $pos33 = [Text.Encoding]::UTF8.GetBytes($json33.Substring(0, $json33.IndexOf('AB'))).Length
+    $bytes33[$pos33 + 1] = 0xFF
+    [IO.File]::WriteAllBytes($man, $bytes33)
+    $r = Invoke-Module $man $cfg
+    Check "A" "A33 invalid UTF-8 byte inside a string: exit 65, no config (strict decoding)" (($r.Code -eq 65) -and (-not (Test-Path -LiteralPath $cfg))) "exit $($r.Code)"
+    $bytes33[$pos33 + 1] = [byte][char]'B'
+    [IO.File]::WriteAllBytes($man, $bytes33)
+    $r = Invoke-Module $man $cfg
+    Check "A" "A33b same file with a valid byte: exit 0 (control for A33)" ($r.Code -eq 0) "exit $($r.Code)"
+
+    # A34: a UTF-8 BOM at the start of the manifest is accepted (as before the strict-decoding change).
+    $d = Join-Path $aRoot "a34"; $man = Join-Path $d "manifest.json"; $cfg = Join-Path $d "obf.xml"
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+    $json34 = (New-Manifest -inputPath $dummyIn -types $typesStd | ConvertTo-Json -Depth 12)
+    [IO.File]::WriteAllBytes($man, [byte[]](@(0xEF, 0xBB, 0xBF) + @([Text.Encoding]::UTF8.GetBytes($json34))))
+    $r = Invoke-Module $man $cfg
+    Check "A" "A34 manifest with a UTF-8 BOM: exit 0, well-formed XML" (($r.Code -eq 0) -and (Test-Xml $cfg)) "exit $($r.Code)"
+
     # ---------- Group B: end to end with the sample ----------
     $bRoot = Join-Path $work "B"
     New-Item -ItemType Directory -Force -Path $bRoot | Out-Null
@@ -427,7 +504,7 @@ if (-not $moduleBuilt) {
     $typesB = @(
         @{ ns = "Avalonia.Controls"; name = "SkipProbeFoo"; skip = $true },
         @{ ns = "Avalonia"; name = "SkipProbeRoot"; skip = $true },
-        @{ ns = "CompiledAvaloniaXaml.Sub"; name = "SkipProbeQux"; skip = $false },
+        @{ ns = "CompiledAvaloniaXaml.Sub"; name = "SkipProbeQux"; skip = $true },
         @{ ns = "AvaloniaApp47"; name = "RenameProbeBar"; skip = $false },
         @{ ns = "MyApp"; name = "Program"; skip = $false }
     )

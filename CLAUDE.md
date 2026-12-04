@@ -8,18 +8,21 @@ Public-facing description: `README.md`. Detailed usage: `USAGE.md`.
 An integration and configuration layer that wraps existing open-source .NET and
 native binary processing libraries into a unified, Avalonia-compatible build pipeline.
 
-This project does not implement any obfuscation algorithms. It configures, extends,
-and glues together established open-source tools — ConfuserEx2 for .NET (native side:
-LIEF, not started) — and adds Avalonia-specific compatibility rules that existing tools lack.
+This project prefers to wrap established open-source tools rather than write its own.
+It configures, extends, and glues together established open-source tools — ConfuserEx2 for .NET
+(native side: LIEF and Capstone; Module 3A complete) — and adds Avalonia-specific compatibility rules that existing tools lack.
+Where no suitable existing tool exists, the project may implement its own algorithm
+(decision 2026-11-20; see the progress log).
 
 **Does:**
 - Download, configure, and invoke ConfuserEx2 as a subprocess
 - Read .NET assemblies using dnlib to classify namespaces
 - Generate a ConfuserEx2 config file (.crproj) with Avalonia exclusion rules
 - Wrap everything in a single CLI command (`module_1c.exe protect`)
+- Self-implement a protection algorithm only when no suitable existing tool is available (e.g. Module 3A native PE string encoding; see its spec)
 
 **Does not:**
-- Implement string encoding, IL transformation, or any protection algorithm
+- Self-implement a protection algorithm (string encoding, IL transformation, etc.) while a suitable existing tool is available
 - Replace ConfuserEx2 — it drives ConfuserEx2 as an external tool
 - Modify any input binary
 - Run on Linux: protection runs on Windows only (see Linux Deployment Plan)
@@ -30,7 +33,7 @@ LIEF, not started) — and adds Avalonia-specific compatibility rules that exist
 |---------|----------------------------------------------------|----------------------------------------------------------|--------|
 | v0.1    | Namespace classifier + ConfuserEx2 config generator | Config file correctly excludes all Avalonia.* namespaces | Done (1A, 1B) |
 | v0.2    | CLI wrapper: one command runs full pipeline         | Protected binary runs; Avalonia UI smooth                | Wrapper done (1C); real-app window verified; target DLL pending |
-| v0.3    | Native binary metadata reader (LIEF-based)          | Reads PE/ELF metadata without crashing                   | Not started |
+| v0.3    | PE 字符串保护（Module 3A）                           | Protected PE runs with the same output; plaintext strings not found by static search; Avalonia native DLLs byte-identical | Complete (Module 3A; benchmark 36/36; merged to main at `4f6bc91`; target program not yet verified) |
 | v1.0    | Unified CLI, all targets, test suite                | All benchmarks pass; protection on Windows, protected output runs on Linux (see Linux Deployment Plan) | Not started |
 
 ## Linux Deployment Plan (decided 2026-11-01)
@@ -47,7 +50,7 @@ LIEF, not started) — and adds Avalonia-specific compatibility rules that exist
 **Not planned:** porting 1A–1C to Linux; protecting native binaries on Linux (the v0.3 LIEF work stays separate).
 
 **Prerequisites not yet verified:**
-1. **Target program framework.** Our test app targets .NET Framework 4.7, which does not run natively on Linux. It would need Mono, and Avalonia on Mono is untested. If the target program targets .NET 6 or later, ConfuserEx2 1.6.0 cannot protect it: it fails even with no protections (`preset="none"`), with `TypeResolveException` for `System.Runtime 8.0.0.0` (tested 2026-11-02, see the progress log). The root cause is inferred and no workaround was tried. Module 1A reports `targetFramework`; check it on the target program DLL first.
+1. **Target app target framework.** Our test app targets .NET Framework 4.7, which does not run natively on Linux. It would need Mono, and Avalonia on Mono is untested. If the target program targets .NET 6 or later, ConfuserEx2 1.6.0 cannot protect it: it fails even with no protections (`preset="none"`), with `TypeResolveException` for `System.Runtime 8.0.0.0` (tested 2026-11-02, see the progress log). The root cause is inferred and no workaround was tried. Module 1A reports `targetFramework`; check it on the target program DLL first.
 2. **Native libraries must be replaced.** 1C copies Windows natives (for example `libSkiaSharp.dll` in `x64\` and `x86\`) into `protected\`. Those do not load on Linux. The Linux package needs the Linux natives (for example `libSkiaSharp.so`). Native files are not IL, so ConfuserEx2 does not touch them. The package step is not written yet.
 3. **Platform-specific code is not checked.** Windows-only P/Invoke, registry access and backslash paths are not detected by the static checks. They need manual review or a run on Linux.
 
@@ -74,8 +77,8 @@ He/
 │   │   ├── module_2a/     ← Obfuscar 3.0 config generator (.NET 8 only; writes obf.xml, does not run Obfuscar)
 │   │   └── module_2b/     ← unified CLI bs.exe (analyze / protect; routes to 1C or to 2A + Obfuscar) — complete; benchmark passes (F2 and F3 run with a real ConfuserEx2)
 │   └── native/
-│       ├── module_3a/     ← PE metadata reader (LIEF) — not started
-│       └── module_3b/     ← ELF metadata reader (LIEF) — not started
+│       ├── module_3a/     ← PE string protection (LIEF, Windows x64) — complete; benchmark 36/36
+│       └── module_3b/     ← ELF support (future, not in v0.3)
 └── tests/
     ├── test_files/        ← sample binaries
     ├── benchmarks/        ← one automated test script per module
@@ -90,8 +93,10 @@ He/
 | .NET protection engine         | ConfuserEx2 1.6.0    | github.com/mkaring/ConfuserEx (release v1.6.0) |
 | .NET 8 protection engine       | Obfuscar 3.0.0-beta.22 | NuGet `Obfuscar.GlobalTool` 3.0.0-beta.22 (MIT) |
 | JSON parsing (.NET FX)         | System.Web.Extensions | .NET Framework 4.x (framework assembly) |
-| PE / ELF reading               | LIEF                 | github.com/lief-project/LIEF (not yet used) |
+| PE / ELF reading               | LIEF                 | github.com/lief-project/LIEF (1.0.0 PE parse verified with MinGW source build, 2026-11-20; disassembly not available, see dependencies.md) |
 | C# compiler                    | csc.exe (.NET FX 4.x) or Visual Studio 2022 MSBuild | system-provided |
+| C / C++ compiler (native side, decision K) | MinGW-w64 GCC 16.2 (WinLibs POSIX UCRT) | winget `BrechtSanders.WinLibs.POSIX.UCRT`; see dependencies.md |
+| Disassembly (3A gate; LIEF's disassembler is LIEF Extended only) | Capstone 5.0.9 (BSD) | github.com/capstone-engine/capstone (release 5.0.9, SHA256 checked); see dependencies.md |
 | Version control                | Git                  | system-provided               |
 
 Details, hashes and download methods: `dependencies.md`.
@@ -157,9 +162,11 @@ Do not retry. Do not try a different approach without human confirmation.
 ### Avalonia rule
 Namespaces `Avalonia` and `Avalonia.*` and `CompiledAvaloniaXaml` and `CompiledAvaloniaXaml.*`
 must be classified as excluded. Pass this exclusion to the ConfuserEx2 config generator (1B) and to the Obfuscar config generator (2A).
-For Obfuscar, 2A uses one rule: `SkipNamespace rx="^(Avalonia|CompiledAvaloniaXaml)(\..*)?$"`. The wildcard `Avalonia*` would also skip `AvaloniaApp`, so it is not used (verified in the 2A benchmark, group P).
+For Obfuscar, 2A uses one rule: `SkipNamespace rx="^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z"` (`\z`, not `$`: `$` also matches before a trailing newline). The wildcard `Avalonia*` would also skip `AvaloniaApp`, so it is not used (verified in the 2A benchmark, group P).
 For excluded namespaces, remove all 12 protections (see `src/dotnet/module_1b/spec.md` §3).
 The base rule removes `resources` and `ref proxy` (see `module_1b/spec.md` §6 for why).
+
+**Native libraries (Module 3A, decided 2026-11-20).** The native DLLs that Avalonia and SkiaSharp ship with — `libSkiaSharp.dll`, `libHarfBuzzSharp.dll`, and any other native DLL from those packages — are excluded from native PE string protection. Their output bytes must equal their input bytes (checked by SHA256). Match by exact file name. The full list is finalized before Module 3A STEP 2. Reason: they are third-party libraries called by export name and P/Invoke, so changing their strings or entry point can break loading. (See `src/native/module_3a/spec.md` §6.)
 
 ### Git rule
 After every module reaches all-PASS: `git add -A && git commit -m "<module>: all benchmarks pass"`
@@ -203,13 +210,18 @@ Explain key decisions in plain language as you go.
 
 **Module 2A — COMPLETE ✅** — Obfuscar 3.0 config generator (`module_2a.exe`, .NET 8 only). Commits: `0f95de4` (initial), `4793a36` (DeepSeek review fixes).
 - Writes `obf.xml`: `InPath`/`OutPath`/`Module` are absolute; `OutPath` = `<config dir>\protected`; one `SkipNamespace rx` (Avalonia rule); `KeepPublicApi`/`HidePrivateApi` = true.
-- Benchmarks (`tests/benchmarks/test_module_2a.ps1`): **P 15/15** (Obfuscar 3.0.0-beta.22 accepts the regex rule and skips the right namespaces; control shows the anchors matter), **A 26/26** (module contract: exit codes, XML content, edge cases), **B 8/8** (end to end on a .NET 8 sample; protected output matches the plain output).
+- Benchmarks (`tests/benchmarks/test_module_2a.ps1`): **P 15/15** (Obfuscar 3.0.0-beta.22 accepts the regex rule and skips the right namespaces; control shows the anchors matter), **A 35/35** (module contract: exit codes, XML content, edge cases, incl. the Haiku 5.5 cross-review fixes), **B 8/8** (end to end on a .NET 8 sample; protected output matches the plain output).
 - Not done: the pipeline does not run Obfuscar; 2A is not connected to 1C. STEP 8: DeepSeek review done (fixes in `4793a36`); Opus review skipped because Opus was repeatedly blocked by its safety filter, so the cross-review is one-sided.
 
 **Module 2B — COMPLETE ✅** — unified CLI `bs.exe` (`analyze`, `protect`). Source `src/dotnet/module_2b/Program.cs`; spec `src/dotnet/module_2b/spec.md`; deployment `deploy.ps1` (builds into `dist\`).
 - Routes by `targetFramework` from 1A: .NET Framework 4.x → 1C (called unchanged); .NET 8 → 1A → 2A → Obfuscar → checks n1–n6 (2B orchestrates).
 - Benchmark `tests/benchmarks/test_module_2b.ps1`: R 17/17, E 10/10, F 8/8. F2 (full .NET Framework run) and F3 (ConfuserEx2 failure mapped to 75) use the ConfuserEx2 1.6.0 binaries in `tools\ConfuserEx-1.6.0\`, downloaded 2026-11-20 and hash-checked against dependencies.md.
 - Not verified: process timeouts and tree kill; `analyze` without an output file; Linux packaging (out of scope).
+
+**Module 3A — COMPLETE ✅** — native PE string protection (`module_3a.exe`, Windows x64, MinGW build). Source `src/native/module_3a/`; spec `src/native/module_3a/spec.md`. Work branch `module-3a-spec`, merged to `main` by fast-forward at `4f6bc91` (2026-12-04).
+- Benchmark `tests/benchmarks/test_module_3a.ps1`: **36/36 PASS** (A1–A11, B1–B10, G0.01–G0.15).
+- Review: DeepSeek cross-review in two rounds; round 1 fixes in `466add0`; round 2 found no defects. No Claude (Opus) cross-review is recorded for 3A.
+- Not verified: the target program's real code (import additions, stub stack alignment). Accepted limitation: catalog-signed system files are not detected.
 
 **Module 1A rule fix — DONE (`72bebc3`)**: 1A also marks `CompiledAvaloniaXaml` and `CompiledAvaloniaXaml.*` as `skip` (same as the Avalonia rule). Benchmark 6/6; 1B regression passes.
 
@@ -234,6 +246,8 @@ Explain key decisions in plain language as you go.
 - ConfuserEx2 1.6.0 cannot process .NET 8 assemblies (tested 2026-11-02). The current toolchain (ConfuserEx2 + 1A–1C) is limited to .NET Framework 4.x.
 - .NET 8 with Obfuscar 3.0 beta: the Windows test app (ListBox with 10,000 items, data binding, button click, wheel scroll) passes with the SkipNamespace rules on Windows (2026-11-12). Linux: not passed yet (intermittent wheel count, see Current Status). Not tested: frame-rate smoothness, Avalonia virtualization internals, DataGrid, complex XAML, large applications, the target program's real code.
 - Obfuscar 3.0 beta is run by hand: module_2a writes the config, but `module_1c` still only drives ConfuserEx2. A one-command .NET 8 pipeline (2A config + Obfuscar run + checks) does not exist yet.
+- Module 3A: the "signed" refusal checks only embedded Authenticode signatures; catalog-signed system files are not detected. Accepted limitation (decided 2026-11-20).
+- Module 3A: LIEF 1.0.0 (MinGW build, `LIEF_ASM=OFF`) passes the PE-parse gate and the PE-writer gate (new section, entry point, same output when run). The earlier defect (the writer did not update the COFF symbol table pointer) is fixed: the writer updates it, and the final check compares the symbol tables. Disassembly uses Capstone 5.0.9; the RIP-relative LEA gate passes. See `src/native/module_3a/spec.md` section 2.3.
 
 **Next task:**
 0a. STEP 8 for module_2a: DeepSeek review done; its four findings were verified and handled (`4793a36`). Opus review skipped (blocked by its safety filter). Open only if a second reviewer is wanted.
@@ -241,4 +255,4 @@ Explain key decisions in plain language as you go.
 1. Linux verification of the test app is NOT passed yet. The app runs on Ubuntu (WSL2, WSLg), but the wheel check is intermittent in both builds. Decide: debug the input path (plan: send wheel events with xdotool inside Ubuntu), or accept it as a known flake. Script: `tests/dotnet8_avalonia/run_linux_test.ps1`.
 2. Report phase-1 completion only after the user confirms the scope. The test app passing is not the same as the target program passing.
 3. The target program's full Avalonia run directory is still pending. Module 1A has read its metadata only (`targetFramework` .NET 8); it has not been protected or run. When it arrives: run Module 1A, protect it with Obfuscar using the same SkipNamespace rules, then test on Windows and Linux.
-Then decide whether to start native work (3A/3B, LIEF) for v0.3.
+3A is complete. Next for v0.3: check 3A on the target program when it arrives (import additions, stub stack alignment). 3B (ELF) is not started.

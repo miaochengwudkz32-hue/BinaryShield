@@ -7,7 +7,8 @@
 //
 // 用法: module_2a <清单.json> <obf.xml>
 //
-// 退出码: 0 成功 | 64 用法错误，或配置输出路径与清单 / 目标程序相同 | 65 清单无效 / 非 .NET 8 / skip 命名空间未被规则覆盖 |
+// 退出码: 0 成功 | 64 用法错误，或配置输出路径与清单 / 目标程序相同，或目标程序位于输出目录内 |
+//         65 清单无效（含非法 UTF-8）/ 非 .NET 8 / 命名空间不合规 / skip 与正则规则不一致 |
 //         66 清单或目标程序不存在 | 70 内部错误 | 73 写入失败
 //
 // 兼容性：用 .NET Framework 自带 csc(C# 5) 编译，不用字符串插值、?. 等新语法。
@@ -36,7 +37,8 @@ namespace BinaryShield.Module2A
         // Avalonia 规则的正则形式（CLAUDE.md）。Obfuscar 的 rx 属性使用同一个模式。
         // 只匹配精确的 Avalonia / CompiledAvaloniaXaml，或以 "名字." 开头的子命名空间；
         // 不匹配 AvaloniaApp 之类只是以同样字样开头的应用命名空间。
-        internal const string SkipRegex = "^(Avalonia|CompiledAvaloniaXaml)(\\..*)?$";
+        // 结尾用 \z 而不是 $：.NET 的 $ 也会匹配末尾换行之前的位置，"Avalonia\n" 会被误匹配。
+        internal const string SkipRegex = "^(Avalonia|CompiledAvaloniaXaml)(\\..*)?\\z";
 
         private const string RequiredFramework = ".NETCoreApp,Version=v8.";
         private const long MaxManifestBytes = 256L * 1024 * 1024;
@@ -77,7 +79,18 @@ namespace BinaryShield.Module2A
             if (new FileInfo(manifestFull).Length > MaxManifestBytes)
                 throw new Fail(65, "清单超过 256 MB，拒绝处理");
 
-            string text = File.ReadAllText(manifestFull, Encoding.UTF8);
+            // 严格解码：非法 UTF-8 字节直接拒绝，不替换成 U+FFFD。开头的 UTF-8 BOM（如有）去掉。
+            byte[] raw = File.ReadAllBytes(manifestFull);
+            int skipBytes = (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) ? 3 : 0;
+            string text;
+            try
+            {
+                text = new UTF8Encoding(false, true).GetString(raw, skipBytes, raw.Length - skipBytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new Fail(65, "清单不是合法的 UTF-8 文本");
+            }
             object parsed;
             try
             {
@@ -85,9 +98,13 @@ namespace BinaryShield.Module2A
                 js.MaxJsonLength = int.MaxValue;
                 parsed = js.DeserializeObject(text);
             }
-            catch (Exception ex)
+            catch (ArgumentException ex)
             {
                 throw new Fail(65, "清单不是合法 JSON: " + ex.Message);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new Fail(65, "清单超出 JSON 解析限制: " + ex.Message);
             }
 
             IDictionary root = AsDict(parsed);
@@ -112,15 +129,29 @@ namespace BinaryShield.Module2A
             if (!IsAbsolutePath(inputPathRaw))
                 throw new Fail(65, "input.path 不是绝对路径：" + inputPathRaw);
             string inputFull = Path.GetFullPath(inputPathRaw);
+            string inputDir = Path.GetDirectoryName(inputFull);
+            string configDir = Path.GetDirectoryName(configFull);
+            string protectedDir = Path.Combine(configDir, "protected");
+
             // 配置输出路径不能是目标程序本身，否则会覆盖输入文件（与清单相同的检查同理）。
             if (string.Equals(inputFull, configFull, StringComparison.OrdinalIgnoreCase))
                 throw new Fail(64, "配置输出路径与目标程序相同，拒绝覆盖输入文件: " + inputFull);
+            // 目标程序位于输出目录（protected）内时，Obfuscar 的输出会覆盖输入，拒绝。
+            if (IsInsideDir(inputFull, protectedDir))
+                throw new Fail(64, "目标程序位于输出目录内（" + protectedDir + "），拒绝执行，避免覆盖输入。");
             if (!File.Exists(inputFull))
                 throw new Fail(66, "找不到目标程序: " + inputFull);
 
-            SortedSet<string> skipNs = CollectSkipNamespaces(root);
+            // 只使用与输入文件同名的模块（1A 每次只读取一个文件）。
+            List<string> reverse;
+            SortedSet<string> skipNs = CollectSkipNamespaces(root, Path.GetFileName(inputFull), out reverse);
 
-            // 一致性检查（决定点 D）：1A 标为 skip 的命名空间，必须被 SkipNamespace 规则覆盖。
+            // 反向一致性：被 SkipNamespace 规则覆盖、却被 1A 标为 skip:false 的类型。
+            if (reverse.Count > 0)
+                throw new Fail(65, "以下命名空间被 SkipNamespace 规则覆盖，但 1A 标记为 skip:false（1A 与 2A 的定义不一致）: "
+                    + string.Join(", ", reverse));
+
+            // 正向一致性（决定点 D）：1A 标为 skip 的命名空间，必须被 SkipNamespace 规则覆盖。
             List<string> uncovered = new List<string>();
             foreach (string ns in skipNs)
             {
@@ -129,10 +160,6 @@ namespace BinaryShield.Module2A
             if (uncovered.Count > 0)
                 throw new Fail(65, "以下 skip:true 命名空间未被 SkipNamespace 规则覆盖（1A 与 2A 的定义不一致）: "
                     + string.Join(", ", uncovered));
-
-            string inputDir = Path.GetDirectoryName(inputFull);
-            string configDir = Path.GetDirectoryName(configFull);
-            string protectedDir = Path.Combine(configDir, "protected");
 
             XDocument doc = BuildConfig(inputDir, protectedDir, inputFull, skipNs);
             WriteAtomically(doc, configFull);
@@ -145,10 +172,14 @@ namespace BinaryShield.Module2A
             return 0;
         }
 
-        // 收集所有 skip:true 的命名空间（去重、排序）。字段类型不对时拒绝，不静默跳过。
-        private static SortedSet<string> CollectSkipNamespaces(IDictionary root)
+        // 只处理模块名与输入文件同名的模块。收集 skip:true 的命名空间（去重、排序）；
+        // 同时收集"被 SkipNamespace 正则覆盖、却是 skip:false"的命名空间（放入 reverse）。
+        // 字段类型不对时拒绝，不静默跳过。
+        private static SortedSet<string> CollectSkipNamespaces(IDictionary root, string inputName, out List<string> reverse)
         {
             SortedSet<string> set = new SortedSet<string>(StringComparer.Ordinal);
+            reverse = new List<string>();
+            int matched = 0;
             List<object> asms = AsList(Get(root, "assemblies"));
             if (asms == null) throw new Fail(65, "assemblies 不是数组");
 
@@ -163,6 +194,11 @@ namespace BinaryShield.Module2A
                 {
                     IDictionary mod = AsDict(m);
                     if (mod == null) throw new Fail(65, "modules 中的条目不是对象");
+                    string modName = GetString(mod, "name");
+                    if (modName == null) throw new Fail(65, "modules 中的条目缺少 name");
+                    if (!string.Equals(modName, inputName, StringComparison.OrdinalIgnoreCase)) continue;
+                    matched++;
+
                     List<object> types = AsList(Get(mod, "types"));
                     if (types == null) throw new Fail(65, "types 不是数组");
 
@@ -173,15 +209,27 @@ namespace BinaryShield.Module2A
 
                         object skipObj = Get(type, "skip");
                         if (!(skipObj is bool)) throw new Fail(65, "types 中的 skip 不是布尔值");
-                        if (!(bool)skipObj) continue;
+                        bool skip = (bool)skipObj;
 
-                        string ns = GetString(type, "namespace");
-                        if (string.IsNullOrEmpty(ns)) throw new Fail(65, "skip:true 的类型缺少命名空间");
-                        if (!IsValidXmlText(ns)) throw new Fail(65, "命名空间含 XML 不允许的字符: " + ns);
-                        set.Add(ns);
+                        string ns = GetString(type, "namespace") ?? "";
+                        if (ns.Length > 0 && !IsValidNamespace(ns))
+                            throw new Fail(65, "命名空间格式不合法: " + Show(ns));
+
+                        if (skip)
+                        {
+                            if (ns.Length == 0) throw new Fail(65, "skip:true 的类型缺少命名空间");
+                            set.Add(ns);
+                        }
+                        else if (ns.Length > 0 && Regex.IsMatch(ns, SkipRegex))
+                        {
+                            reverse.Add(ns);
+                        }
                     }
                 }
             }
+
+            if (matched == 0)
+                throw new Fail(65, "清单中没有与输入文件同名的模块（" + inputName + "）。请用当前文件重新运行 1A。");
             return set;
         }
 
@@ -251,6 +299,31 @@ namespace BinaryShield.Module2A
             if (p.Length >= 3 && char.IsLetter(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')) return true;
             if (p.Length >= 2 && (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/')) return true;
             return false;
+        }
+
+        // 目录内判断（不区分大小写）：path 位于 dir 之内，不包括 dir 本身。
+        private static bool IsInsideDir(string path, string dir)
+        {
+            string d = dir.EndsWith("\\", StringComparison.Ordinal) ? dir : dir + "\\";
+            return path.StartsWith(d, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 命名空间格式：不得含控制字符（含换行）、不得以点开头或结尾、不得含连续的点，并且是合法的 XML 文本。
+        private static bool IsValidNamespace(string s)
+        {
+            if (s.StartsWith(".", StringComparison.Ordinal) || s.EndsWith(".", StringComparison.Ordinal)) return false;
+            if (s.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
+            foreach (char c in s)
+            {
+                if (c < 0x20 || c == 0x7F) return false;
+            }
+            return IsValidXmlText(s);
+        }
+
+        // 错误消息里把换行、制表符等显示成可见的转义形式。
+        private static string Show(string s)
+        {
+            return s.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
         }
 
         // XML 注释里不能出现 "--"，也不能以 "-" 结尾。

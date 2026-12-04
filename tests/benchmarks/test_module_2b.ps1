@@ -23,7 +23,7 @@ $bsBuilt    = Join-Path $dotnetDir "module_2b\bs.exe"
 $fixtureSrc = Join-Path $here "module_2a_fixture\Sample"
 $fxRepoSample = Join-Path $repo "tests\test_files\sample.dll"   # built by csc without TargetFrameworkAttribute (see R17)
 $csc        = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$skipRegex  = '^(Avalonia|CompiledAvaloniaXaml)(\..*)?$'
+$skipRegex  = '^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z'
 $utf8NoBom  = New-Object Text.UTF8Encoding($false)
 if (-not $ConfuserCli) { $ConfuserCli = Join-Path $repo "tools\ConfuserEx-1.6.0\Confuser.CLI.exe" }
 

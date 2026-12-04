@@ -295,6 +295,5 @@ BinaryShield 目前只调用 ConfuserEx2，不能处理 .NET 8 程序。2026-11-
 ## 14. 相关文件
 
 - `src/dotnet/module_1a/spec.md`、`src/dotnet/module_1b/spec.md`、`src/dotnet/module_1c/spec.md`：各模块的规格与决定点。
-- `the progress log`：开发记录与实测发现。
 - `dependencies.md`：依赖清单与校验值。
 - `tests/benchmarks/`：各模块的验收脚本（`powershell -ExecutionPolicy Bypass -File <脚本> -Confuser <路径>`）。
