@@ -1,7 +1,7 @@
 # 依赖与版本登记（dependencies.md）
 
 > 本文件登记项目实际使用的库和版本。README 的"锁定技术栈"若有调整，必须在此记录原因。
-> 最近更新：2026-12-20（新增 Module 4A 依赖）
+> 最近更新：2026-12-21（核对待办项；dnlib 状态与 3A 符号表状态更新）
 
 ## 已确认的技术决策（Module 1A，经人工确认）
 
@@ -15,7 +15,7 @@
 
 | 用途 | 库 / 工具 | 版本 | 来源 | 状态 |
 |------|-----------|------|------|------|
-| .NET IL 读/写 | dnlib | v4.5.0（GitHub 最新 release） | NuGet 包 `dnlib.4.5.0.nupkg`（GitHub release 无预编译 dll） | 待构建时下载 |
+| .NET IL 读/写 | dnlib | v4.5.0（GitHub 最新 release） | NuGet 包 `dnlib.4.5.0.nupkg`（GitHub release 无预编译 dll） | ✅ 已下载。`module_1a/dnlib.dll` 的 SHA256 `97EF5328D1D1703924C48D9CD1D45B7227FE3836E116DCDED623B6A0DBD52C23` 与官方 nupkg 的 `lib/net45/dnlib.dll` 一致（2026-12-21 核对） |
 | C# 编译器 | csc.exe (.NET Framework) | v4.0.30319 | `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`（系统自带） | ✅ 本机已有 |
 | 目标运行时 | .NET Framework | 4.7 | 系统自带 | ✅ |
 | 版本控制 | git | 2.55 | 系统自带 | ✅ |
@@ -29,7 +29,7 @@
 | 演示工具链：C++ 编译器 | MinGW-w64 GCC（WinLibs POSIX UCRT） | 16.2.0（r3） | winget `BrechtSanders.WinLibs.POSIX.UCRT`（2026-11-14 经用户授权安装） | ✅ 已安装 |
 | 演示工具链：Rust | rustup 1.29.3，rustc 1.100.0，`stable-x86_64-pc-windows-gnu` | 1.100.0 | winget `Rustlang.Rustup`（2026-11-14 经用户授权安装）；GNU 工具链用 `rustup toolchain install` 安装 | ✅ 已安装（默认 MSVC 工具链不可用，缺 `link.exe`） |
 | 3A 原生工具链（C 核心与 C++ 包装层，决定 K，2026-11-20） | MinGW-w64 GCC（WinLibs POSIX UCRT） | 16.2.0（r3），同上方演示行 | winget `BrechtSanders.WinLibs.POSIX.UCRT`，已安装；同包含 cmake、ninja、mingw32-make。VC++ 未安装，MSVC 方案取消 | ✅ 已安装 |
-| PE 解析（3A 包装层，决定 L） | LIEF | 1.0.0（tag `1.0.0`，tag 对象 `1280d788…`，commit `d05b3499…`，Apache-2.0） | 源码包 `https://codeload.github.com/lief-project/LIEF/tar.gz/refs/tags/1.0.0`，文件 `LIEF-1.0.0.tar.gz`，20,009,137 字节，SHA256 `2CF412695FF739D82E129DB441E5C2025F3BB4873A3D3A1D3DD4CF300B682ABD`（GitHub 不提供源码包的官方哈希，此值为本地计算，用于今后比对）。解压到 `tools\LIEF-1.0.0\src`；`examples/python`、`examples/rust` 两个符号链接在 Windows 上未能创建，不影响 `LIB_LIEF`。构建：MinGW GCC 16.2，`LIEF_ASM=OFF`，PE + COFF，其余模块关闭，结果 291/291 通过。链接需追加 `-lws2_32 -lbcrypt`（放在 `libLIEF.a` 之后）。门槛 1（解析 PE）PASS。 | ✅ 源码已下载并核对；MinGW 构建通过；解析 PE 门槛通过；PE 写回门槛通过（新增节、改入口点，运行结果与原程序一致）。**已知缺陷：写回不更新 COFF 符号表指针**（见 spec 第 2.3 节） |
+| PE 解析（3A 包装层，决定 L） | LIEF | 1.0.0（tag `1.0.0`，tag 对象 `1280d788…`，commit `d05b3499…`，Apache-2.0） | 源码包 `https://codeload.github.com/lief-project/LIEF/tar.gz/refs/tags/1.0.0`，文件 `LIEF-1.0.0.tar.gz`，20,009,137 字节，SHA256 `2CF412695FF739D82E129DB441E5C2025F3BB4873A3D3A1D3DD4CF300B682ABD`（GitHub 不提供源码包的官方哈希，此值为本地计算，用于今后比对）。解压到 `tools\LIEF-1.0.0\src`；`examples/python`、`examples/rust` 两个符号链接在 Windows 上未能创建，不影响 `LIB_LIEF`。构建：MinGW GCC 16.2，`LIEF_ASM=OFF`，PE + COFF，其余模块关闭，结果 291/291 通过。链接需追加 `-lws2_32 -lbcrypt`（放在 `libLIEF.a` 之后）。门槛 1（解析 PE）PASS。 | ✅ 源码已下载并核对；MinGW 构建通过；解析 PE 门槛通过；PE 写回门槛通过（新增节、改入口点，运行结果与原程序一致）。COFF 符号表指针问题已在代码中处理：写回后修正 `PointerToSymbolTable`，并比较符号表（`module_3a.c` 第 596–613、723 行；spec 第 5.2 节第 11 步）。spec 第 2.3 节保留缺陷的原始描述 |
 | 反汇编（3A 门槛 2，决定 L） | LIEF Extended（不在公开源码包内） | — | 反汇编与汇编器属于 LIEF Extended（`doc/sphinx/extended/intro.rst`，需用 GitHub 账号登录 `extended.lief.re`）。`LIEF_ASM=ON` 时 `src/asm/asm.cpp` 不编译，链接失败（缺 `demangle` 与扩展版符号）；`LIEF_ASM=OFF` 时运行报 "Assembler/disassembler not available"。**门槛 2 FAIL，与编译器无关，MSVC 也无法解决。** | ❌ 未通过（LIEF 公开源码不含反汇编）；由 Capstone 5.0.9 替代，见下一行 |
 | 反汇编（3A 门槛 2，决定 L 的替代） | Capstone | 5.0.9（release 2026-05-28，GitHub 上标为稳定版的最新版；6.0.0-Alpha11 更新但名称含 Alpha，未采用），BSD（`LICENSE.TXT`） | 源码包 `https://github.com/capstone-engine/capstone/releases/download/5.0.9/capstone-5.0.9.tar.xz`，4,916,468 字节，SHA256 `1B70351879F6998998EBCBE09BD5F3C5E27127E985AF14722CBE52C11C35178E`，与上游 `capstone-5.0.9.tar.xz.sha256` 一致（已核对）。解压到 `tools\Capstone-5.0.9\src`，构建目录 `tools\Capstone-5.0.9\build`：MinGW GCC 16.2，静态库，仅 x86（`CAPSTONE_X86_SUPPORT=ON`、`CAPSTONE_ARCHITECTURE_DEFAULT=OFF`），无测试与 cstool。产物 `libcapstone.a`，2,445 KB。使用方编译时需定义 `CAPSTONE_STATIC`。 | ✅ 已下载并核对；MinGW 构建通过；RIP 相对 LEA 门槛 PASS |
 
@@ -62,8 +62,9 @@
 
 ## 待办 / 开放问题
 
-- [ ] 构建阶段实际下载 dnlib.dll 并核对内部 `lib/` 目标目录名
-- [ ] 需要一个测试用 .dll（含字符串字面量 + 一个 `Avalonia.*` 命名空间），计划用 csc 现场编译生成
+无。2026-12-21 核对：
+- dnlib.dll 已与官方 nupkg 的 `lib/net45` 核对一致（见上表）。
+- 测试 DLL：仓库内有 `tests/test_files/sample_src.cs`（源码，含字符串字面量和 `Avalonia` 命名空间）与 `sample.dll`，1A 基准直接使用。
 
 ## Module 4A 新增依赖（2026-12-20，IL 虚拟化改写器 `module_4a`）
 
