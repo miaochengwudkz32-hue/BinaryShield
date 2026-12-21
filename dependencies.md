@@ -69,8 +69,8 @@
 
 | 用途 | 库 / 工具 | 版本 | 来源 | 状态 |
 |------|-----------|------|------|------|
-| .NET IL 读/写（4A 改写器，仅 `src/dotnet/module_4a`） | AsmResolver.DotNet | 6.1.0（MIT；传递依赖 AsmResolver、AsmResolver.PE、AsmResolver.PE.File，同版本） | NuGet 包 `asmresolver.dotnet.6.1.0.nupkg`，`.nupkg.sha512`（base64）`t/gbDlTCj8bd9VRRWyhOhlFC1zL7s43bXNyeE80jiRDkGutrAY8EsqgRo3fKRHEp7kb29dm8cT3xkI+pDtqadg==`；由 `module_4a.csproj` 的 `PackageReference` 拉取 | ✅ 已编译；4A 基准 47/47 通过（2026-12-20）。用户在 STEP 1 选定（D1） |
+| .NET IL 读/写（4A 改写器，仅 `src/dotnet/module_4a`） | AsmResolver.DotNet | 6.1.0（MIT；传递依赖 AsmResolver、AsmResolver.PE、AsmResolver.PE.File，同版本） | NuGet 包 `asmresolver.dotnet.6.1.0.nupkg`，`.nupkg.sha512`（base64）`t/gbDlTCj8bd9VRRWyhOhlFC1zL7s43bXNyeE80jiRDkGutrAY8EsqgRo3fKRHEp7kb29dm8cT3xkI+pDtqadg==`；由 `module_4a.csproj` 的 `PackageReference` 拉取 | ✅ 已编译；4A 基准 53 PASS、0 FAIL、1 NOT RUN（2026-12-21，F03 等待目标程序）。用户在 STEP 1 选定（D1）。nupkg 的 sha512 已于 2026-12-21 与本地缓存核对一致 |
 | JSON 读写（4A：vm.json、vm-report.json、deps.json） | System.Text.Json | .NET 8 框架自带 | 框架程序集，不是新增包（spec 第 5 节第 2 步） | ✅ |
 | 4A 运行时（随改写副本分发） | BsVm.Runtime | 1.0.0.0（本仓库项目，`src/dotnet/module_4a/runtime`，net8.0 类库） | 本仓库源码，无外部包 | ✅ 已编译，由 `module_4a` 复制到输出目录 |
 
-说明：`module_4a` 与 `BsVm.Runtime` 都只用于 .NET 8 程序集。锁定依赖表（CLAUDE.md）中 4A 未出现，待用户确认 v0.4 后再更新 CLAUDE.md。
+说明：`module_4a` 与 `BsVm.Runtime` 都只用于 .NET 8 程序集。CLAUDE.md 已于 2026-12-21 收录 4A 与 AsmResolver 6.1.0（锁定依赖表与模块列表）；交付计划表未为 4A 分配版本号。

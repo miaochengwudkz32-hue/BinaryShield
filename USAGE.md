@@ -2,7 +2,7 @@
 
 本文件说明如何构建、运行和理解 BinaryShield。快速概览见 [README.md](README.md)。
 
-BinaryShield 只调用 ConfuserEx2，适用于 .NET Framework 4.x 程序。.NET 8 程序使用 Obfuscar，需要手动运行，说明见第 13 节。
+BinaryShield 包含几个模块。`module_1c` 只调用 ConfuserEx2，适用于 .NET Framework 4.x 程序。`bs.exe`（第 14 节）是统一入口，它会为 .NET 8 程序调用 Obfuscar（手动方式见第 13 节）。另有两个独立模块：3A（原生 EXE 字符串保护，第 15 节）和 4A（.NET 8 IL 虚拟化，第 16 节）。
 
 ## 1. 前提条件
 
@@ -216,9 +216,9 @@ module_1b.exe "C:\path\to\manifest.json" "C:\path\to\config.crproj"
 
 ## 13. Obfuscar（.NET 8 程序）
 
-BinaryShield 目前只调用 ConfuserEx2，不能处理 .NET 8 程序。2026-11-02 的实测中，ConfuserEx2 1.6.0 连 `preset="none"`（不做任何保护）都失败，报 `TypeResolveException`（找不到 `System.Runtime 8.0.0.0`），原因是推断的，未找到变通方法。
+`module_1c` 只调用 ConfuserEx2，不能处理 .NET 8 程序。2026-11-02 的实测中，ConfuserEx2 1.6.0 连 `preset="none"`（不做任何保护）都失败，报 `TypeResolveException`（找不到 `System.Runtime 8.0.0.0`），原因是推断的，未找到变通方法。
 
-.NET 8 程序目前用 **Obfuscar 3.0.0-beta.22** 手动保护。它还没有集成进 `module_1c`（计划中的 Module 2A）。
+.NET 8 程序可以用 **Obfuscar 3.0.0-beta.22** 手动保护，也可以用统一入口 `bs.exe`（第 14 节）调用它。2A（`module_2a`）只负责生成 `obf.xml` 配置，不运行 Obfuscar。
 
 ### 13.1 与 ConfuserEx2 的区别
 
@@ -289,11 +289,158 @@ BinaryShield 目前只调用 ConfuserEx2，不能处理 .NET 8 程序。2026-11-
 - Linux（WSL2 + WSLg）：多标签页测试程序的保护版和原始版都通过了 23 项检查。列表测试程序在 Linux 上未完全通过，原因见 `tests/dotnet8_avalonia/README.md`。
 - Obfuscar 3.0 仍是 beta，版本之间可能有变化。
 - 保护项很少，程序仍然可以被反编译。
-- 没有像 BinaryShield 那样的复核项。保护后需要自己运行、验证。
-- 目前是手动运行，还没有集成进 BinaryShield。
+- `bs.exe` 会做复核（n1–n6，规格见 `src/dotnet/module_2b/spec.md`），但复核不能代替运行验证。保护后仍需要自己运行、验证。
+- 用 `bs.exe protect` 时由统一入口调用 Obfuscar；手动运行仍然可用。
 
-## 14. 相关文件
+## 14. 统一入口 bs.exe（模块 2B）
+
+`bs.exe` 把分析和保护合成一条命令，并按程序的 .NET 版本选择工具。它位于 `dist\bs.exe`，由 `deploy.ps1` 生成，旁边已经有所需的工具。
+
+```bash
+bs.exe analyze "C:\path\to\YourApp.dll" "C:\path\to\analysis.json"
+bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\output" --obfuscar "C:\tools\obfuscar\GlobalTools.dll"
+bs.exe protect "C:\path\to\YourApp.exe" --out "C:\path\to\output" --confuser "C:\tools\ConfuserEx\Confuser.CLI.exe"
+```
+
+**路由**（由程序的 `targetFramework` 决定）
+
+| 目标程序 | 走的路线 | 必须提供的参数 |
+|---|---|---|
+| .NET Framework 4.x | 直接调用 `module_1c`（ConfuserEx2） | `--confuser` |
+| .NET 8 | 1A 分析 → 2A 生成配置 → Obfuscar 保护 → 复核 | `--obfuscar` |
+| 其他（非托管等） | 拒绝，退出码 65 | — |
+
+可选参数 `--bin-dir <目录>` 用于指定工具所在的目录。
+
+**输出**
+
+- `<输出目录>\protected\`：保护后的文件。
+- `<输出目录>\bs-report.json`：运行报告。
+- `<输出目录>\work\`：中间文件（清单、配置、Obfuscar 日志）。
+
+输出目录必须为空，且不能与输入重叠，否则退出码 64。
+
+**退出码**
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 2 | ConfuserEx2 版本不符（1C 透传） |
+| 3 | 复核有 FAIL。保护已生成，产物保留供排查 |
+| 64 | 用法错误，输出目录非空或与输入重叠，或缺少所需参数 |
+| 65 | 非托管，或框架不受支持 |
+| 66 | 文件缺失 |
+| 70 | 内部步骤失败 |
+| 73 | 无法写入 |
+| 75 | 外部工具失败（ConfuserEx2 或 Obfuscar 无法运行、超时，或返回非 0） |
+
+**已验证**（2026-12-21，测试程序）：`analyze` 返回 0；无参数、缺 `--out`、.NET 8 缺 `--obfuscar` 都返回 64；对一个 .NET 8 测试程序执行 `protect` 返回 0，并生成上述三项输出。.NET Framework 路线的完整运行由 2B 基准（F2）覆盖，本次未重新运行。
+
+注意：`bs.exe` 目前不调用 3A 和 4A。
+
+## 15. 原生 EXE 字符串保护（模块 3A）
+
+3A 处理 Windows x64 的原生程序（C/C++ 编写的 `.exe`）。它找出 `.rdata` 中能确认被引用的字符串，改为 XOR 编码，并在新增的节中注入解码代码，运行时还原。目的是**减少明文暴露**，不是加密。
+
+状态：3A 基准 36/36 通过。尚未在目标程序上验证。
+
+```bash
+module_3a.exe "C:\path\to\YourApp.exe" "C:\path\to\output\YourApp.exe"
+```
+
+- 输出 EXE 与 `<输出>.report.json`（统计候选、编码、跳过、排除的数量）。
+- 不覆盖已存在的文件。
+
+**限制**
+
+- 只处理 **x64 的 EXE**。DLL 会被拒绝（退出码 65）。
+- 含 TLS 回调的 EXE 会被拒绝（65）。已签名的文件也会被拒绝（规格决定 G）。
+- 不处理 .NET 程序。托管字符串由 1B、2A 处理。
+- 解码后，明文仍会出现在内存中。
+- 名称在排除清单中的第三方原生库不会被改动（规格第 6 节）。
+
+**退出码**
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 64 | 用法错误，或输入与输出相同 |
+| 65 | 输入被拒绝（DLL、TLS 回调、签名文件等） |
+| 66 | 输入不存在 |
+| 70 | 内部错误（不写出输出） |
+| 73 | 输出已存在，或无法安全创建输出 |
+
+**已验证**（2026-12-21）：一个无 TLS 回调的 EXE 样本返回 0；保护后的程序仍返回预期的退出码 7，并输出正确的文字。DLL 返回 65；含 TLS 回调的样本返回 65；输出已存在时返回 73；无参数返回 64。
+
+## 16. .NET 8 IL 虚拟化（模块 4A）
+
+4A 把 .NET 8 程序集中**白名单里**的方法体换成自定义字节码，由随程序交付的解释器（`BsVm.Runtime.dll`）执行。它比混淆更难分析，但运行慢得多。
+
+> **注意**：这是混淆，不是加密。解释器和字节码都在输出中，可以被分析。
+
+状态：功能代码完成。基准 53 项通过、0 项失败，1 项未运行（需要目标程序，尚未收到）。
+
+```bash
+module_4a.exe "C:\path\to\YourApp.dll" "C:\path\to\vm.json" "C:\path\to\output" [--report-only]
+```
+
+**输入与输出目录要求**
+
+- 输入：绝对路径，托管的 .NET 8 程序集。输入文件只读，不会被修改。
+- 输出目录：必须已存在，且不能与输入在同一目录。
+- 不覆盖已存在的文件。
+
+**白名单 `vm.json`**
+
+4A 只处理白名单里的方法。没有任何条目时，没有方法会被处理，退出码 65。
+
+```json
+{"schemaVersion":"0.1","methods":[{"type":"YourApp.Calculator","method":"Add"}]}
+```
+
+- `type`：完整类型名（含命名空间）；`method`：方法名。两者都可以用 `*` 通配。
+- 每个条目都必须同时有 `type` 和 `method`。
+
+**整批拒绝规则**
+
+白名单中选中的方法只要有一个不合格，整次运行都会被拒绝，不写任何文件（退出码 65）。例如选中了被排除的方法（如调用原生代码的方法），会显示 `1 selected method(s) are not eligible; nothing written`。
+
+**输出**
+
+| 文件 | 内容 |
+|---|---|
+| `<程序集名>.dll` | 改写后的程序集 |
+| `BsVm.Runtime.dll` | 解释器（面向 net8.0） |
+| `vm-report.json` | 每个选中方法的状态和原因，以及统计 |
+| `<程序集名>.runtimeconfig.json`、`<程序集名>.deps.json` | 从输入目录复制；`deps.json` 增加 `BsVm.Runtime` |
+
+这些文件要放在同一目录中运行。`--report-only` 只做资格检查，只生成 `vm-report.json`，不写 DLL。
+
+**退出码**
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功，所有选中方法都已改写 |
+| 64 | 参数错误，或输入与输出目录相同 |
+| 65 | 输入或规则被拒（非 .NET 8、Avalonia 程序集名、选中了被排除的方法、`vm.json` 格式错误等） |
+| 66 | 输入或 `vm.json` 不存在 |
+| 70 | 内部错误（包括写出后的校验失败） |
+| 73 | 输出目录不存在，或目标文件已存在（不覆盖） |
+
+**限制**
+
+- 第一版不支持 `ref`、`async`、迭代器和泛型方法体。选中这些方法会被拒绝（65）。
+- 字符串只做 XOR 编码，只能挡住静态搜索。
+- 性能：热循环变慢很多。测试中两次测得约 170–220 倍和约 723 倍，原因未查明，规格不承诺数字。
+- 只处理 .NET 8，不处理原生代码，不做反调试。
+- 没有选中的方法保持原样（IL 明文）。
+- 4A 目前没有接入 `bs.exe`。
+
+**已验证**（2026-12-21，`Fixture` 测试程序）：`Fixture.Primitives.LocalAndArg` 返回 0，并生成上述全部文件；`--report-only` 返回 0，只生成 `vm-report.json`；选中被排除的方法返回 65；白名单为空返回 65；输入不存在返回 66；输出目录不存在返回 73；输入与输出同目录返回 64；无参数返回 64。
+
+## 17. 相关文件
 
 - `src/dotnet/module_1a/spec.md`、`src/dotnet/module_1b/spec.md`、`src/dotnet/module_1c/spec.md`：各模块的规格与决定点。
 - `dependencies.md`：依赖清单与校验值。
+- `src/dotnet/module_2b/spec.md`、`src/native/module_3a/spec.md`、`src/dotnet/module_4a/spec.md`：`bs.exe`、3A、4A 的规格与决定点。规格面向开发者，不是使用说明。
 - `tests/benchmarks/`：各模块的验收脚本（`powershell -ExecutionPolicy Bypass -File <脚本> -Confuser <路径>`）。

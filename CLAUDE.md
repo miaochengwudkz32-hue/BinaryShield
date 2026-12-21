@@ -19,7 +19,7 @@ Where no suitable existing tool exists, the project may implement its own algori
 - Read .NET assemblies using dnlib to classify namespaces
 - Generate a ConfuserEx2 config file (.crproj) with Avalonia exclusion rules
 - Wrap everything in a single CLI command (`module_1c.exe protect`)
-- Self-implement a protection algorithm only when no suitable existing tool is available (e.g. Module 3A native PE string encoding; see its spec)
+- Self-implement a protection algorithm only when no suitable existing tool is available (e.g. Module 3A native PE string encoding; Module 4A .NET 8 IL virtualization; see their specs, and the tool survey in 4A spec §2)
 
 **Does not:**
 - Self-implement a protection algorithm (string encoding, IL transformation, etc.) while a suitable existing tool is available
@@ -75,7 +75,8 @@ He/
 │   │   ├── module_1b/     ← ConfuserEx2 config generator
 │   │   ├── module_1c/     ← CLI wrapper for full .NET pipeline
 │   │   ├── module_2a/     ← Obfuscar 3.0 config generator (.NET 8 only; writes obf.xml, does not run Obfuscar)
-│   │   └── module_2b/     ← unified CLI bs.exe (analyze / protect; routes to 1C or to 2A + Obfuscar) — complete; benchmark passes (F2 and F3 run with a real ConfuserEx2)
+│   │   ├── module_2b/     ← unified CLI bs.exe (analyze / protect; routes to 1C or to 2A + Obfuscar) — complete; benchmark passes (F2 and F3 run with a real ConfuserEx2)
+│   │   └── module_4a/     ← .NET 8 IL virtualization (whitelisted methods → custom interpreter BsVm.Runtime; AsmResolver 6.1.0) — not complete: benchmark 53 PASS, 0 FAIL, 1 NOT RUN (F03)
 │   └── native/
 │       ├── module_3a/     ← PE string protection (LIEF, Windows x64) — complete; benchmark 36/36
 │       └── module_3b/     ← ELF support (future, not in v0.3)
@@ -92,6 +93,7 @@ He/
 | .NET assembly reading          | dnlib 4.5.0          | NuGet (in repo: module_1a/dnlib.dll) |
 | .NET protection engine         | ConfuserEx2 1.6.0    | github.com/mkaring/ConfuserEx (release v1.6.0) |
 | .NET 8 protection engine       | Obfuscar 3.0.0-beta.22 | NuGet `Obfuscar.GlobalTool` 3.0.0-beta.22 (MIT) |
+| .NET IL read/write (4A rewriter only) | AsmResolver.DotNet 6.1.0 (MIT; transitive AsmResolver, AsmResolver.PE, AsmResolver.PE.File at the same version) | NuGet `asmresolver.dotnet` 6.1.0; sha512 checked; see dependencies.md, section "Module 4A 新增依赖" |
 | JSON parsing (.NET FX)         | System.Web.Extensions | .NET Framework 4.x (framework assembly) |
 | PE / ELF reading               | LIEF                 | github.com/lief-project/LIEF (1.0.0 PE parse verified with MinGW source build, 2026-11-20; disassembly not available, see dependencies.md) |
 | C# compiler                    | csc.exe (.NET FX 4.x) or Visual Studio 2022 MSBuild | system-provided |
@@ -224,6 +226,13 @@ Explain key decisions in plain language as you go.
 - Review: DeepSeek cross-review in two rounds; round 1 fixes in `466add0`; round 2 found no defects. No Claude (Opus) cross-review is recorded for 3A.
 - Not verified: the target program's real code (import additions, stub stack alignment). Accepted limitation: catalog-signed system files are not detected.
 
+**Module 4A — NOT COMPLETE (functional code done; one benchmark item NOT RUN)** — .NET 8 IL virtualization (`module_4a.exe`, C#, AsmResolver.DotNet 6.1.0). Spec `src/dotnet/module_4a/spec.md`. It rewrites the whitelisted methods (`vm.json`, schemaVersion "0.1") into calls to a custom interpreter (`BsVm.Runtime.dll`, net8.0). Not integrated into `bs.exe`. Usage: `USAGE.md` section 16.
+- Commits: `48a2dd3` (STEP 4–6: functional code, benchmark), `d8aa326`, `2e65ede` (spec status), `a372b1e` (progress log).
+- Benchmark `tests/benchmarks/test_module_4a.ps1 -RunUi`: **53 PASS, 0 FAIL, 1 NOT RUN** (F03 needs the target program, not received). The module is not complete while F03 is NOT RUN, because every test must PASS (STEP 5).
+- D group (2026-12-21): D01–D04 PASS. ComplexDemo passes 23/23 UI checks before and after protecting `RelayCommand` and `CustomerModel` only.
+- Hot-loop slowdown measured at about 170–220x in one run and about 723x in another. Cause not investigated. The performance threshold (D12) is empty; the E group is INFO only.
+- Not done: coverage measurement (needs the target program; `--report-only`). STEP 6 self-review done. STEP 8: DeepSeek done; Claude (Opus) skipped.
+
 **Module 1A rule fix — DONE (`72bebc3`)**: 1A also marks `CompiledAvaloniaXaml` and `CompiledAvaloniaXaml.*` as `skip` (same as the Avalonia rule). Benchmark 6/6; 1B regression passes.
 
 **Real-app verification — PASSED** (`6ce4b71`, see the progress log 2026-11-01):
@@ -251,8 +260,14 @@ Explain key decisions in plain language as you go.
 - Avalonia rule coverage (known limit, recorded 2026-12-20): the Avalonia framework packages contain 697 non-skipped types outside the SkipNamespace rule (spec 14.5, 14.10). The user decided to keep the rule unchanged (no widening, no allow-list). Obfuscar renames these types; their runtime effect is untested.
 - Module 3A: the "signed" refusal checks only embedded Authenticode signatures; catalog-signed system files are not detected. Accepted limitation (decided 2026-11-20).
 - Module 3A: LIEF 1.0.0 (MinGW build, `LIEF_ASM=OFF`) passes the PE-parse gate and the PE-writer gate (new section, entry point, same output when run). The earlier defect (the writer did not update the COFF symbol table pointer) is fixed: the writer updates it, and the final check compares the symbol tables. Disassembly uses Capstone 5.0.9; the RIP-relative LEA gate passes. See `src/native/module_3a/spec.md` section 2.3.
+- Module 4A: obfuscation, not encryption. The interpreter and the keys ship with the output, so the output can be analyzed; the spec (§0) cites OldRod as a public tool that can reverse KoiVM-style VMs.
+- Module 4A: only whitelisted methods are protected; unselected methods keep plaintext IL. The first version refuses `ref`, `async`, iterator and generic method bodies (spec §1, §7). String XOR only defeats static search.
+- Module 4A: hot-loop slowdown 170–723x in two runs, cause not investigated; no performance threshold (D12 empty).
+- Module 4A: not verified on the target program; coverage not measured.
+- Module 4A: Claude (Opus) cross-review not done (STEP 8).
 
 **Next task:**
+0c. Module 4A: (a) decide whether D12 gets a performance threshold or stays empty; (b) when the target program arrives, run F03 and the coverage report (`--report-only`), then re-run the benchmark until there is no NOT RUN; (c) optional Claude (Opus) cross-review (STEP 8); (d) decide whether 4A joins `bs.exe` (not decided; spec §1 leaves it to a later module).
 0. `bs.exe protect` accepts a directory (Module 2B). Write its spec first (`src/dotnet/module_2b/spec.md`, new section), wait for confirmation, then benchmark, then code. 2A directory mode is done (see Module 2A above).
 0a. STEP 8 for module_2a directory mode: DeepSeek review done (2026-12-20; one real issue, the exit code, fixed in `25c4e0b`; the other claims checked against the code). Claude (Opus) review not done. Manifest mode: DeepSeek review done and its four findings handled (`4793a36`); Opus review skipped (blocked by its safety filter).
 0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 17/17, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`. Also decide whether the target program's .NET 8 DLL is run through 1A, then 2A, then Obfuscar.
