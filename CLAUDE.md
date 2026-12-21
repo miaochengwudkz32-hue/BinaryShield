@@ -44,7 +44,7 @@ Where no suitable existing tool exists, the project may implement its own algori
 
 **Why:**
 - ConfuserEx2 keeps its `normal` protection strength for .NET Framework 4.x. For .NET 8, ConfuserEx2 cannot process the assemblies (see the progress log 2026-11-02), so **Obfuscar 3.0 beta is the protection engine for .NET 8 targets**. Its protection set is much thinner (mainly renaming and string hiding), so .NET 8 targets get less protection.
-- No porting: 1A–1C stay on .NET Framework 4.x. There is no .NET 8 rewrite. Module 2A (Obfuscar config generator) exists since 2026-11-20, but it only writes the config; Obfuscar is still run by hand, and 2A is not connected to 1C.
+- No porting: 1A–1C stay on .NET Framework 4.x. There is no .NET 8 rewrite. Module 2A (Obfuscar config generator) exists since 2026-11-20, but it only writes the config. bs protect --obfuscar 现在可以一键完成单个 .NET 8 文件保护。2A is not connected to 1C.
 - Protected managed assemblies are IL, so the same DLLs can run on Linux once the runtime matches.
 
 **Not planned:** porting 1A–1C to Linux; protecting native binaries on Linux (the v0.3 LIEF work stays separate).
@@ -255,7 +255,7 @@ Explain key decisions in plain language as you go.
 - Linux deployment: target runtime and native libraries unverified (see Linux Deployment Plan).
 - ConfuserEx2 1.6.0 cannot process .NET 8 assemblies (tested 2026-11-02). The current toolchain (ConfuserEx2 + 1A–1C) is limited to .NET Framework 4.x.
 - .NET 8 with Obfuscar 3.0 beta: the Windows test app (ListBox with 10,000 items, data binding, button click, wheel scroll) passes with the SkipNamespace rules on Windows (2026-11-12). Linux: not passed yet (intermittent wheel count, see Current Status). Not tested: frame-rate smoothness, Avalonia virtualization internals, DataGrid, complex XAML, large applications, the target program's real code.
-- Obfuscar 3.0 beta is run by hand: module_2a writes the config, but `module_1c` still only drives ConfuserEx2. A one-command .NET 8 pipeline (2A config + Obfuscar run + checks) does not exist yet.
+- bs protect --obfuscar 现在可以一键完成单个 .NET 8 文件保护。`module_1c` still only drives ConfuserEx2.
 - Module 2A directory mode: a DLL whose module_1a run fails is skipped; obf.xml is written without it and the run exits 75 (WARNING on stderr). Exit 75 means the same as in 2B (external tool failed), so 2B must tell the two cases apart when it calls directory mode.
 - Avalonia rule coverage (known limit, recorded 2026-12-20): the Avalonia framework packages contain 697 non-skipped types outside the SkipNamespace rule (spec 14.5, 14.10). The user decided to keep the rule unchanged (no widening, no allow-list). Obfuscar renames these types; their runtime effect is untested.
 - Module 3A: the "signed" refusal checks only embedded Authenticode signatures; catalog-signed system files are not detected. Accepted limitation (decided 2026-11-20).
@@ -267,7 +267,7 @@ Explain key decisions in plain language as you go.
 - Module 4A: Claude (Opus) cross-review not done (STEP 8).
 
 **Next task:**
-0c. Module 4A: (a) decide whether D12 gets a performance threshold or stays empty; (b) when the target program arrives, run F03 and the coverage report (`--report-only`), then re-run the benchmark until there is no NOT RUN; (c) optional Claude (Opus) cross-review (STEP 8); (d) decide whether 4A joins `bs.exe` (not decided; spec §1 leaves it to a later module).
+0c. Module 4A: functional code done (2026-12-21); benchmark 53 PASS, 0 FAIL, 1 NOT RUN (F03). Coverage report (`--report-only`) not run. Both wait for the target program. D12 performance threshold stays empty until the target program's requirements are given. External wording must not say "4A complete" while F03 is NOT RUN; say "functionally complete; F03 and coverage not run". Still open: (b) when the target program arrives, run F03 and the coverage report, then re-run the benchmark until there is no NOT RUN; (c) optional Claude (Opus) cross-review (STEP 8); (d) decide whether 4A joins `bs.exe` (not decided; spec §1 leaves it to a later module).
 0. `bs.exe protect` accepts a directory (Module 2B). Write its spec first (`src/dotnet/module_2b/spec.md`, new section), wait for confirmation, then benchmark, then code. 2A directory mode is done (see Module 2A above).
 0a. STEP 8 for module_2a directory mode: DeepSeek review done (2026-12-20; one real issue, the exit code, fixed in `25c4e0b`; the other claims checked against the code). Claude (Opus) review not done. Manifest mode: DeepSeek review done and its four findings handled (`4793a36`); Opus review skipped (blocked by its safety filter).
 0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 17/17, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`. Also decide whether the target program's .NET 8 DLL is run through 1A, then 2A, then Obfuscar.
