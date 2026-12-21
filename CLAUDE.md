@@ -267,11 +267,19 @@ Explain key decisions in plain language as you go.
 - Module 4A: Claude (Opus) cross-review not done (STEP 8).
 
 **Next task:**
-0c. Module 4A: functional code done (2026-12-21); benchmark 53 PASS, 0 FAIL, 1 NOT RUN (F03). Coverage report (`--report-only`) not run. Both wait for the target program. D12 performance threshold stays empty until the target program's requirements are given. External wording must not say "4A complete" while F03 is NOT RUN; say "functionally complete; F03 and coverage not run". Still open: (b) when the target program arrives, run F03 and the coverage report, then re-run the benchmark until there is no NOT RUN; (c) optional Claude (Opus) cross-review (STEP 8); (d) decide whether 4A joins `bs.exe` (not decided; spec §1 leaves it to a later module).
+**Waiting for the target program** (cannot start until it arrives):
+W1. Module 4A: functional code done (2026-12-21); benchmark 53 PASS, 0 FAIL, 1 NOT RUN (F03). Run F03 and the coverage report (`--report-only`), then re-run the benchmark until there is no NOT RUN. D12 performance threshold stays empty until the target program's requirements are given. External wording must not say "4A complete" while F03 is NOT RUN; say "functionally complete; F03 and coverage not run".
+W2. Module 4A: decide whether 4A joins `bs.exe`, after W1 (not decided; spec §1 leaves it to a later module).
+W3. Module 3A: check on the target program (import additions, stub stack alignment).
+W4. Target program: receive the full Avalonia run directory (not yet received). Module 1A has read only its metadata (`targetFramework` .NET 8). When it arrives: run Module 1A; decide whether it goes through `bs protect --obfuscar` (1A → 2A → Obfuscar → checks n1–n6) or the same SkipNamespace rules by hand; test on Windows and Linux.
+W5. Linux delivery: choose the Linux runtime for the target program; build the Linux package (Linux natives such as `libSkiaSharp.so`, plus the protected managed DLLs); check platform-specific code; run it on Linux. WSL2 is not installed.
+W6. Report phase-1 completion only after the user confirms the scope. The test app passing is not the same as the target program passing.
+
+**Non-waiting open items:**
 0. `bs.exe protect` accepts a directory (Module 2B). Write its spec first (`src/dotnet/module_2b/spec.md`, new section), wait for confirmation, then benchmark, then code. 2A directory mode is done (see Module 2A above).
-0a. STEP 8 for module_2a directory mode: DeepSeek review done (2026-12-20; one real issue, the exit code, fixed in `25c4e0b`; the other claims checked against the code). Claude (Opus) review not done. Manifest mode: DeepSeek review done and its four findings handled (`4793a36`); Opus review skipped (blocked by its safety filter).
-0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 17/17, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`. Also decide whether the target program's .NET 8 DLL is run through 1A, then 2A, then Obfuscar.
-1. Linux verification of the test app is NOT passed yet. The app runs on Ubuntu (WSL2, WSLg), but the wheel check is intermittent in both builds. Decide: debug the input path (plan: send wheel events with xdotool inside Ubuntu), or accept it as a known flake. Script: `tests/dotnet8_avalonia/run_linux_test.ps1`.
-2. Report phase-1 completion only after the user confirms the scope. The test app passing is not the same as the target program passing.
-3. The target program's full Avalonia run directory is still pending. Module 1A has read its metadata only (`targetFramework` .NET 8); it has not been protected or run. When it arrives: run Module 1A, protect it with Obfuscar using the same SkipNamespace rules, then test on Windows and Linux.
-3A is complete. Next for v0.3: check 3A on the target program when it arrives (import additions, stub stack alignment). 3B (ELF) is not started.
+0a. Module 2A directory mode: DeepSeek review done (2026-12-20; exit-code issue fixed in `25c4e0b`). Manifest mode: DeepSeek review done, four findings handled (`4793a36`). Claude (Opus) review dropped (see Decided below).
+0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 17/17, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`.
+
+**Known issue accepted (2026-12-21):** Linux verification of the test app is NOT passed. It runs on Ubuntu (WSL2, WSLg), but the wheel check is intermittent in both builds; the root cause is not investigated. Do not report Linux as passed. Script: `tests/dotnet8_avalonia/run_linux_test.ps1`.
+**Decided 2026-12-21:** Claude (Opus) cross-review (STEP 8) is dropped for now, because Opus is blocked by its safety filter. DeepSeek reviews are done for 2A (both modes) and 4A. Reopen only if the user asks.
+3A is complete (v0.3 check on the target program: see W3). 3B (ELF) is not started.
