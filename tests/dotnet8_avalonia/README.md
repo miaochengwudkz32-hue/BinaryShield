@@ -29,5 +29,5 @@ powershell -ExecutionPolicy Bypass -File tests\dotnet8_avalonia\run_test.ps1 -Ob
 
 - 按钮坐标（`-ButtonX 75 -ButtonY 60`）是在 125% 显示缩放下测得的。换显示设置后可能需要调整。
 - Windows 测试：原始版和保护版都通过（9/9）。
-- Linux 测试：**未通过**。保护版最终一次 9/9，但滚轮计数（5 次）在两个版本中都出现过只记录到 3 次的情况，根因未确认。
+- Linux 测试：**通过**（WSLg，2026-12-21）：普通版 9/9，保护版 9/9。滚轮偶尔丢一个 notch（5 次里记录到 3 或 4 次）。`ui_test.ps1` 会补发丢掉的 notch，并记录补发了几轮。丢失的根因未找到（用 xdotool 在 X 内部注入也会丢）。未在原生 Linux 上测试。
 - 测试只说明这个小程序的表现，不代表目标程序通过。

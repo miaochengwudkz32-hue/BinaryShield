@@ -1,6 +1,6 @@
 # Module 2B — 统一 CLI（bs.exe）· 规格文档
 
-> 状态：**已实现，基准全部通过**（2026-11-20）。`tests/benchmarks/test_module_2b.ps1`：R 17/17、E 10/10、F 8/8（F2、F3 用真实 ConfuserEx2 1.6.0 运行）。`deploy.ps1` 组装扁平的 `dist\`（第 15 节）。
+> 状态：**已实现，基准全部通过**（2026-11-20）。`tests/benchmarks/test_module_2b.ps1`：R 18/18、E 10/10、F 8/8（F2、F3 用真实 ConfuserEx2 1.6.0 运行；R18 于 2026-12-21 加入）。`deploy.ps1` 组装扁平的 `dist\`（第 15 节）。
 > 已确认的决定（来自用户）：
 > - 入口 `bs.exe`，子命令 `analyze` 与 `protect`（决定 1）。
 > - 不支持的框架直接以 65 拒绝（决定 2）。
@@ -186,7 +186,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 ## 12. 已知风险与局限
 
 - **FX 路由无法在本机端到端验证。** ConfuserEx2 1.6.0 CLI 不在本机（1C 的基准也因此未重跑）。本机能测的只有：路由判断、66 与 65 的拒绝、2 的透传（用错误的 `--confuser`）。
-- **.NET 8 路由只在 Avalonia 测试程序上验证。** 目标方的 .NET 8 程序尚未收到。
+- **.NET 8 路由只在 Avalonia 测试程序上验证。** 目标程序的 .NET 8 程序尚未收到。
 - **1C 的 `--keep-work` 是空操作**（已核实）。修正属于另一项任务。
 - **1C 的参数错误退出码是 1**，与 1A、1B、2A 的 64 不一致。2B 用 64；1C 未改。
 - **`--bin-dir` 应指向专用的扁平目录。** 1C 的 `ResolveTool` 先查找 `..\module_1a\`，再查找同目录。若 `bin-dir` 的上级目录恰好有另一份 `module_1a`，1C 会使用它。2B 启动时只检查 `bin-dir` 内的文件。
@@ -197,7 +197,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 - **F2、F3 已在本机用真实 ConfuserEx2 1.6.0 验证。** F3 的输入是一个 .NET Framework 程序集，它引用的 DLL 没有放进输入目录，ConfuserEx2 因此报 `Could not resolve assembly`；1C 返回 70，2B 映射为 75。映射规则：先看 1A、1B 是否成功（`NotRun()` 的退出码是 -1），再看 ConfuserEx2 步骤的退出码。
 - **FX 路由的 `checks` 沿用 1C 报告的条目。** 字段为 `id`、`name`、`status`、`detail`，已在 F2 中核对。
 - **超时与进程树结束（`KillTree`）没有自动化测试**，与 1A–1C 相同。
-- **`analyze` 不带输出文件时，JSON 直接打印到终端**，这条路径未测试（基准只测了写文件）。
+- **`analyze` 不带输出文件时，JSON 直接打印到终端**：2026-12-21 起由基准 R18 覆盖（退出码 0，标准输出为可解析的 JSON，含 .NET Framework 目标）。
 
 ## 13. 确认时的修正（2026-11-20）
 
@@ -222,3 +222,120 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 - 冒烟测试：`bs.exe` 无参数退出码 64，`analyze` 对 `module_2a.exe` 退出码 0。
 - 写 `dist\deploy-manifest.txt`（每个文件的 SHA256）。
 - 不联网，不下载。
+
+## 16. 目录输入（草案，2026-12-21，待确认，未实现）
+
+> 状态：**草案**。按 CLAUDE.md 的工作流，确认之前不写基准、不写代码。第 1–15 节的单文件行为不变。
+
+### 16.1 为什么要做
+
+- 2026-12-20 的测试（WoWDatabaseEditor 的运行目录，顶层 224 个 DLL）：`bs protect` 只能处理单个 DLL，只保护了启动器 DLL（9 个类型），其余 223 个依赖原样复制，没有被保护（2A 第 14.1–14.2 节）。
+- 目标程序是完整的 Avalonia 运行目录（CLAUDE.md 的 W4）。没有目录输入，`bs protect` 无法保护它的大部分 DLL。
+
+### 16.2 输入
+
+```
+bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>]
+```
+
+- `<输入目录>` 必须已存在。只看顶层的 `*.dll`，不递归（与 2A 相同）。
+- `--exclude` 与 2A 第 14.3 节相同：按文件名匹配，不区分大小写，在运行 1A 之前判断。
+- 子目录、原生库、配置文件（`*.json`、`*.config` 等）和被排除的 DLL，原样复制到输出（规则同 1C 的 CopyDependencies）。
+- 输入是单个文件时，行为与第 4–6 节相同。
+
+### 16.3 路由
+
+- 目录输入只走 .NET 8 路由：2B 编排 2A 目录模式 → Obfuscar。不调用 1C。
+- 顶层 DLL 的分类沿用 2A 第 14.4 节第 3 步：
+  - 非托管 → 原样复制，列入报告（`native/unmanaged`）。
+  - `.NETCoreApp,Version=v8.x` → 纳入保护。
+  - 其它托管框架 → 原样复制，列入报告，记 WARN（决定 D1）。
+  - 匹配 `--exclude` → 原样复制，列入报告（`excluded by --exclude`）。
+- 没有任何 DLL 被纳入 → 退出码 65，不创建 `--out`。
+- 若目标程序是 .NET Framework，目录输入不适用，只能用单文件路由（1C）处理主程序 DLL。交付时需要写明这一限制。
+
+### 16.4 处理步骤（目录，.NET 8 路由）
+
+1. 解析命令行。`--out` 检查同第 6 节第 1 步。检查 `--bin-dir` 中的 `module_1a.exe`、`module_2a.exe`、`dnlib.dll`（缺失 → 66）。输入目录不存在 → 66。
+2. **路由（只读）**：在 `%TEMP%\bs_<随机>` 运行 `module_2a.exe <输入目录> <临时>\obf.xml [--exclude …]`。2A 对每个顶层 DLL 运行 1A，并列出纳入与跳过的文件。
+3. 根据第 2 步的退出码决定是否继续（见 16.6）。不继续时不创建 `--out`。
+4. 检查 `--obfuscar`：缺少 → 64；文件不存在 → 66。
+5. 创建 `out\work\in\`，复制整个输入目录（含子目录）。原输入不动（N1）。磁盘占用约为输入目录的两倍。
+6. 在副本上对每个纳入的 DLL 运行 1A，写入 `out\work\manifests-in\<name>.json`。这些清单用于复核 n2、n6。
+7. 在副本上运行 `module_2a.exe out\work\in\ out\work\obf.xml [--exclude …]`，`InPath` 指向副本，`OutPath` 为 `out\work\protected`。它的纳入列表必须与第 2 步相同，否则退出码 70。
+8. 运行 `dotnet <GlobalTools.dll> out\work\obf.xml`，日志写到 `out\work\obfuscar.log`。超时、非 0 或无法启动 `dotnet` → 75。超时暂沿用 10 分钟，完整目录的耗时在基准中测量后再定（见 16.10）。
+9. 把 `out\work\protected\*` 复制到 `out\protected\`。再把副本中其余文件按 CopyDependencies 规则复制过去。已存在的文件不覆盖，保护后的 DLL 优先。
+10. 复核（16.5）：对 `out\protected` 中每个纳入的 DLL 运行 1A，写入 `out\work\manifests-out\<name>.json`。
+11. 写 `out\bs-report.json`（16.7），返回退出码。
+
+### 16.5 复核（目录模式）
+
+| 编号 | 检查 | 失败时 |
+|---|---|---|
+| n1 | 每个纳入的 DLL 在 `out\protected` 中存在，且为托管程序 | FAIL |
+| n2 | 每个纳入的 DLL：`skip == true` 的类型名集合与它的输入清单一致（逐模块） | FAIL |
+| n3 | 每个纳入的 DLL 至少有一个非 Avalonia 类型被改名。只作信息（同单文件的 N5） | WARN |
+| n4 | 输入目录中每个文件的 SHA256 运行前后相同 | FAIL |
+| n5 | 每个纳入的 DLL 的保护后 SHA256 与输入不同 | FAIL |
+| n6 | 每个纳入的 DLL 的 `targetFramework` 与输入相同 | FAIL |
+| n7（新） | 未纳入的文件（原生库、其它框架、被排除的 DLL、配置、子目录）在 `out\protected` 中与输入逐字节相同 | FAIL |
+| n8（新） | `out\protected` 的文件清单 = 输入目录的文件清单（纳入的 DLL 由保护版替换），没有遗漏 | FAIL |
+| n9 | 列出未保护的托管 DLL（第 16.3 节的"其它托管框架"） | WARN |
+
+存在 FAIL 时退出码为 3。
+
+### 16.6 退出码（目录模式）
+
+| 码 | 含义 |
+|---|---|
+| 0 | 全部复核通过（可以有 WARN） |
+| 3 | 复核有 FAIL |
+| 64 | 用法错误；`--out` 非空或与输入重叠；`--exclude` 缺参数；缺少 `--obfuscar` |
+| 65 | 输入目录顶层没有 `*.dll`；没有任何 .NET 8 DLL 被纳入（2A 的 65 原样传出） |
+| 66 | 输入不存在；`--bin-dir` 缺文件；`--obfuscar` 文件不存在 |
+| 70 | 2A 退出码 75（有 DLL 的 1A 失败，决定 D2）；第 7 步两遍的纳入列表不一致；其它内部失败 |
+| 73 | 无法写入 `--out` |
+| 75 | Obfuscar 失败、超时或无法启动 |
+
+注意：目录模式下，2A 的退出码 75 表示"1A 失败"，不是"外部工具失败"。2B 必须把它映射为 70。否则调用方会误以为 Obfuscar 出错（CLAUDE.md 的已知风险）。
+
+### 16.7 `bs-report.json`（目录模式）
+
+- `route`：`"net8"`；`mode`：`"directory"`。
+- `included`：纳入保护的文件名。
+- `skipped`：数组，每项 `{ "file", "reason" }`，原因为 `native/unmanaged`、`not .NET 8 (实际值)` 或 `excluded by --exclude`。
+- `steps`：`module_2a`、`obfuscar` 的退出码。
+- `checks`：第 16.5 节的结果，每项 `{ "id", "status", "detail" }`。
+- `exitCode`。
+- 与第 3 节相同：只在 `--out` 由本次运行创建时写入。
+
+### 16.8 验收标准（候选，确认后写入基准脚本）
+
+1. 目录输入：`tests/dotnet8_avalonia` 的 Release 发布目录（完整运行目录，不只是主 DLL）→ 退出码 0；n1–n8 全部 PASS；运行结果与未保护版一致（沿用 `run_test.ps1` 的 UI 测试）。
+2. `--exclude` 排除的 DLL 与输入逐字节相同（n7）。
+3. 目录里没有 DLL，或没有 .NET 8 DLL → 65，且不创建 `--out`。
+4. 目录里有损坏的 DLL（1A 失败）→ 70，且不创建 `out\protected`。
+5. `--obfuscar` 指向 `stub.dll` → 75（沿用单文件的 F 组）。
+6. 单文件模式的既有基准（R、E、F 组）仍全部通过。
+7. `bs-report.json` 是合法 JSON；`included` 与 `skipped` 和输出目录一致。
+8. 记录完整目录的耗时（1A 调用次数、Obfuscar 时长），用于确定超时。
+
+### 16.9 决定（待确认）
+
+- **D1 非 .NET 8 的托管 DLL**（例如 .NETStandard 或 .NET 6 的库）。推荐：原样复制，列入报告，记 WARN，退出码 0（与 2A 的决定 J3 一致）。备选：拒绝（65），直到每一个都用 `--exclude` 明确排除。
+- **D2 1A 失败**（损坏或无法解析的 DLL）。推荐：整次运行失败，退出码 70，不写 `out\protected`。备选：与 2A 一样跳过该 DLL 并继续，退出码 75，产出部分保护的目录。不推荐：这会静默留下未保护的应用 DLL。
+- **D3 单文件输入时，同目录还有其它托管 DLL**。推荐：控制台打印 WARN，写明未保护的数量；其它行为不变。备选：不提示。
+
+### 16.10 风险与注意
+
+- 目录模式默认保护第三方 .NET 8 库（2A 决定 J2）。这些库的非公开类型会被改名。依赖反射或类型名的库（例如 ReactiveUI、Prism）有运行时风险（2A 第 14.2、14.10 节）。
+- Avalonia 框架 DLL 中有 697 个类型不在 Avalonia 跳过规则之内，会被改名（2A 第 14.5 节，已知限制，规则不改）。收到目标程序后，可以用 `--exclude` 排除 Avalonia 框架 DLL。这是保护范围的决定，本草案不替用户决定。
+- 调试符号（`*.pdb`）原样复制。改名之后，它们与保护后的 DLL 不再对应，堆栈信息会不完整。
+- 耗时：1A 对每个纳入的 DLL 运行 4 遍（16.4 第 2、6、7、10 步）。Obfuscar 的时长未知。224 个 DLL 的完整目录需要在基准中测量。
+- 只在 Windows 上运行（方案 A）。Linux 包（W5）不在本节范围。
+
+### 16.11 依赖与检索
+
+- 无新依赖：2A 目录模式、Obfuscar 3.0.0-beta.22（已登记）、1A。
+- GitHub 检索：未做。本节只组合本仓库已有的 2A 目录模式和 Obfuscar 的多模块配置，不引入外部工具。
+- 不包括：Linux 打包、`--keep-work`、1C 的修正（见第 14 节）。

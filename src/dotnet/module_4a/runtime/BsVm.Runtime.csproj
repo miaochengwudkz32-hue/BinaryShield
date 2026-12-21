@@ -13,6 +13,9 @@
     <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <!-- Always optimized, also in Debug builds. Without it the interpreter runs unoptimized (MinOpts) and a
+         hot loop was about 4x slower (spec 4A, 2026-12-21: about 700x vs about 160x slowdown). -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
 
   <ItemGroup>

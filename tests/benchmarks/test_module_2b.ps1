@@ -272,6 +272,12 @@ $o = Join-Path $rRoot "r17_out"
 $x = Invoke-Tool $bs @("protect", $fxRepoSample, "--out", $o, "--bin-dir", $dist, "--confuser", $fakeConf)
 Check "R" "R17 assembly without TargetFrameworkAttribute (1A reports v4.0.30319): exit 65, output not created" (($x.Code -eq 65) -and ($x.Out -match 'v4\.0\.30319') -and (-not (Test-Path -LiteralPath $o))) "exit $($x.Code)"
 
+# R18: analyze without an output file prints the JSON to the terminal (spec 12 listed this path as untested)
+$x = Invoke-Tool $bs @("analyze", $fxSample)
+$r18ok = ($x.Code -eq 0) -and ($x.Out -match '"targetFramework"\s*:\s*"\.NETFramework,Version=v4')
+if ($r18ok) { try { $null = $x.Out | ConvertFrom-Json } catch { $r18ok = $false } }
+Check "R" "R18 analyze without an output file: exit 0, stdout is JSON with the .NET Framework target" $r18ok "exit $($x.Code)"
+
 # ---------- Group E: .NET 8 route end to end ----------
 
 $eRoot = Join-Path $work "E"

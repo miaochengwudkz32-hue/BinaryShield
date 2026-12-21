@@ -218,8 +218,8 @@ Explain key decisions in plain language as you go.
 
 **Module 2B — COMPLETE ✅** — unified CLI `bs.exe` (`analyze`, `protect`). Source `src/dotnet/module_2b/Program.cs`; spec `src/dotnet/module_2b/spec.md`; deployment `deploy.ps1` (builds into `dist\`).
 - Routes by `targetFramework` from 1A: .NET Framework 4.x → 1C (called unchanged); .NET 8 → 1A → 2A → Obfuscar → checks n1–n6 (2B orchestrates).
-- Benchmark `tests/benchmarks/test_module_2b.ps1`: R 17/17, E 10/10, F 8/8. F2 (full .NET Framework run) and F3 (ConfuserEx2 failure mapped to 75) use the ConfuserEx2 1.6.0 binaries in `tools\ConfuserEx-1.6.0\`, downloaded 2026-11-20 and hash-checked against dependencies.md.
-- Not verified: process timeouts and tree kill; `analyze` without an output file; Linux packaging (out of scope).
+- Benchmark `tests/benchmarks/test_module_2b.ps1`: R 18/18, E 10/10, F 8/8. F2 (full .NET Framework run) and F3 (ConfuserEx2 failure mapped to 75) use the ConfuserEx2 1.6.0 binaries in `tools\ConfuserEx-1.6.0\`, downloaded 2026-11-20 and hash-checked against dependencies.md.
+- Not verified: process timeouts and tree kill; Linux packaging (out of scope). `analyze` without an output file is covered by R18 (2026-12-21).
 
 **Module 3A — COMPLETE ✅** — native PE string protection (`module_3a.exe`, Windows x64, MinGW build). Source `src/native/module_3a/`; spec `src/native/module_3a/spec.md`. Work branch `module-3a-spec`, merged to `main` by fast-forward at `4f6bc91` (2026-12-04).
 - Benchmark `tests/benchmarks/test_module_3a.ps1`: **36/36 PASS** (A1–A11, B1–B10, G0.01–G0.15).
@@ -229,8 +229,8 @@ Explain key decisions in plain language as you go.
 **Module 4A — NOT COMPLETE (functional code done; one benchmark item NOT RUN)** — .NET 8 IL virtualization (`module_4a.exe`, C#, AsmResolver.DotNet 6.1.0). Spec `src/dotnet/module_4a/spec.md`. It rewrites the whitelisted methods (`vm.json`, schemaVersion "0.1") into calls to a custom interpreter (`BsVm.Runtime.dll`, net8.0). Not integrated into `bs.exe`. Usage: `USAGE.md` section 16.
 - Commits: `48a2dd3` (STEP 4–6: functional code, benchmark), `d8aa326`, `2e65ede` (spec status), `a372b1e` (progress log).
 - Benchmark `tests/benchmarks/test_module_4a.ps1 -RunUi`: **53 PASS, 0 FAIL, 1 NOT RUN** (F03 needs the target program, not received). The module is not complete while F03 is NOT RUN, because every test must PASS (STEP 5).
-- D group (2026-12-21): D01–D04 PASS. ComplexDemo passes 23/23 UI checks before and after protecting `RelayCommand` and `CustomerModel` only.
-- Hot-loop slowdown measured at about 170–220x in one run and about 723x in another. Cause not investigated. The performance threshold (D12) is empty; the E group is INFO only.
+- D group (2026-12-21): D01–D04 PASS. ComplexDemo passes 23/23 UI checks before and after protecting `RelayCommand` and `CustomerModel` only. These results predate the runtime `<Optimize>` fix; the D group must be re-run on the new runtime (it moves the mouse, so it needs the user's OK).
+- Hot-loop slowdown: about 170–220x (2026-12-20) and about 723x (2026-12-21). The 723x came from an unoptimized runtime build (`BsVm.Runtime.csproj` had no `<Optimize>`). Fixed 2026-12-21: about 160–180x in the hot loop. The rest is interpreter design (about 8–9 ns per IL operation; 32-byte stack slots holding object references, copied on every push and pop). A real fix needs a design decision (not protecting hot-path methods, D6, or a different value representation). The performance threshold (D12) is still empty; the E group is INFO only.
 - Not done: coverage measurement (needs the target program; `--report-only`). STEP 6 self-review done. STEP 8: DeepSeek done; Claude (Opus) skipped.
 
 **Module 1A rule fix — DONE (`72bebc3`)**: 1A also marks `CompiledAvaloniaXaml` and `CompiledAvaloniaXaml.*` as `skip` (same as the Avalonia rule). Benchmark 6/6; 1B regression passes.
@@ -262,7 +262,7 @@ Explain key decisions in plain language as you go.
 - Module 3A: LIEF 1.0.0 (MinGW build, `LIEF_ASM=OFF`) passes the PE-parse gate and the PE-writer gate (new section, entry point, same output when run). The earlier defect (the writer did not update the COFF symbol table pointer) is fixed: the writer updates it, and the final check compares the symbol tables. Disassembly uses Capstone 5.0.9; the RIP-relative LEA gate passes. See `src/native/module_3a/spec.md` section 2.3.
 - Module 4A: obfuscation, not encryption. The interpreter and the keys ship with the output, so the output can be analyzed; the spec (§0) cites OldRod as a public tool that can reverse KoiVM-style VMs.
 - Module 4A: only whitelisted methods are protected; unselected methods keep plaintext IL. The first version refuses `ref`, `async`, iterator and generic method bodies (spec §1, §7). String XOR only defeats static search.
-- Module 4A: hot-loop slowdown 170–723x in two runs, cause not investigated; no performance threshold (D12 empty).
+- Module 4A: hot-loop slowdown about 160–180x after the 2026-12-21 runtime fix (was about 723x). The rest is interpreter design; a further fix needs a design decision (D6 or value representation). No performance threshold (D12 empty).
 - Module 4A: not verified on the target program; coverage not measured.
 - Module 4A: Claude (Opus) cross-review not done (STEP 8).
 
@@ -276,9 +276,9 @@ W5. Linux delivery: choose the Linux runtime for the target program; build the L
 W6. Report phase-1 completion only after the user confirms the scope. The test app passing is not the same as the target program passing.
 
 **Non-waiting open items:**
-0. `bs.exe protect` accepts a directory (Module 2B). Write its spec first (`src/dotnet/module_2b/spec.md`, new section), wait for confirmation, then benchmark, then code. 2A directory mode is done (see Module 2A above).
+0. `bs.exe protect` accepts a directory (Module 2B). Spec drafted 2026-12-21 (`src/dotnet/module_2b/spec.md` section 16; not confirmed yet). Waiting for the user to confirm decisions D1–D3 there, then benchmark, then code. Without it, a target run directory is protected only in its main DLL (see 2B section 16.1). 2A directory mode is done (see Module 2A above).
 0a. Module 2A directory mode: DeepSeek review done (2026-12-20; exit-code issue fixed in `25c4e0b`). Manifest mode: DeepSeek review done, four findings handled (`4793a36`). Claude (Opus) review dropped (see Decided below).
-0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 17/17, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`.
+0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 18/18 since 2026-12-21, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`.
 
 **Linux test of the test app: PASSED on WSLg (2026-12-21).** `tests/dotnet8_avalonia/run_linux_test.ps1`: plain 9/9, protected 9/9. The wheel-notch loss is worked around by re-sending missing notches (logged); its root cause is not found. Native Linux is not tested.
 **Decided 2026-12-21:** Claude (Opus) cross-review (STEP 8) is dropped for now, because Opus is blocked by its safety filter. DeepSeek reviews are done for 2A (both modes) and 4A. Reopen only if the user asks.

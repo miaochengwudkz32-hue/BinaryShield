@@ -286,7 +286,7 @@ module_1b.exe "C:\path\to\manifest.json" "C:\path\to\config.crproj"
 
 - 验证对象是我们自己写的测试程序（Avalonia 11.0.10，.NET 8）。包括 10,000 项的列表、数据绑定、按钮点击；另一个测试程序还包含 DataGrid、多标签页、MVVM 绑定和模态对话框。它们**不是**任何真实程序。
 - Windows：两个测试程序的保护版和原始版都通过了全部检查（个别运行中有一次因其他窗口抢走焦点而失败，记录在 `tests/dotnet8_complex/README.md`）。
-- Linux（WSL2 + WSLg）：多标签页测试程序的保护版和原始版都通过了 23 项检查。列表测试程序在 Linux 上未完全通过，原因见 `tests/dotnet8_avalonia/README.md`。
+- Linux（WSL2 + WSLg）：多标签页测试程序的保护版和原始版都通过了 23 项检查。列表测试程序（2026-12-21）的普通版和保护版都通过了 9/9。WSLg 偶尔丢掉一个滚轮 notch，`ui_test.ps1` 会补发并记录补发轮数；丢失的根因未找到。未在原生 Linux 上测试。详见 `tests/dotnet8_avalonia/README.md`。
 - Obfuscar 3.0 仍是 beta，版本之间可能有变化。
 - 保护项很少，程序仍然可以被反编译。
 - `bs.exe` 会做复核（n1–n6，规格见 `src/dotnet/module_2b/spec.md`），但复核不能代替运行验证。保护后仍需要自己运行、验证。
@@ -431,7 +431,7 @@ module_4a.exe "C:\path\to\YourApp.dll" "C:\path\to\vm.json" "C:\path\to\output" 
 
 - 第一版不支持 `ref`、`async`、迭代器和泛型方法体。选中这些方法会被拒绝（65）。
 - 字符串只做 XOR 编码，只能挡住静态搜索。
-- 性能：热循环变慢很多。测试中两次测得约 170–220 倍和约 723 倍，原因未查明，规格不承诺数字。
+- 性能：热循环变慢很多。2026-12-20 测得约 170–220 倍；2026-12-21 一次测得约 723 倍，原因是运行时未优化，已修复（`BsVm.Runtime.csproj` 设 `<Optimize>true</Optimize>`），现约 160–180 倍。剩余开销来自解释器设计，规格不承诺数字。
 - 只处理 .NET 8，不处理原生代码，不做反调试。
 - 没有选中的方法保持原样（IL 明文）。
 - 4A 目前没有接入 `bs.exe`。

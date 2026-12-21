@@ -318,7 +318,7 @@ ret
 | 递归深度 | 每次 VM 调用占用多层 .NET 栈帧；`tail.` 被忽略 | 测量最大深度，记为限制 | B（深递归用例） |
 | 回调进入原生代码 | `UnmanagedCallersOnly`、函数指针、SkiaSharp 回调 | 排除 `UnmanagedCallersOnly`；普通委托回调可改写 | D（SkiaSharp 渲染） |
 | 静态构造顺序 | `.cctor` 排除；字段访问器可能改变初始化时机 | `.cctor` 排除；测试触发顺序 | B |
-| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的一个目标方 DLL 曾被 Defender 标为 `Sabsik.FL.A!ml`（未证实是误报） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
+| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的目标程序 DLL 曾被 Defender 标为可疑（未证实是误报） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
 | Linux | 运行时纯托管；但 Linux 上已有未解决的 wheel 计数抖动（2026-11-12） | 用 ComplexDemo（无 wheel 检查）在 Linux 运行 | D |
 
 ## 11. 测试计划（STEP 2，已写）
@@ -446,9 +446,10 @@ ret
   4. `golden_output.txt` 增加 5 行 `prim-*`（逐行核对过值：例如 `Hashes` 中 `-95L` 的 `GetHashCode` 为 94，`2.5` 为 1074003968）。
 
 ### 15.6 已知限制（本步新增或确认）
-- **性能**：`HotLoop` 受保护版比原版慢约 170–220 倍（2026-12-20 两次运行：plain 3.4 ms；protected 580–760 ms）。原因：每次调用装箱参数、分配数组，并经解释器执行。D12 的性能阈值仍为空，因此本步不设阈值，只记录。这一代价说明热路径方法不适合保护（D6）。
+- **性能**：`HotLoop` 受保护版比原版慢。2026-12-20 两次运行约 170–220 倍（plain 3.4 ms；protected 580–760 ms）；2026-12-21 一次运行约 723 倍。2026-12-21 复查：723 倍的主因是运行时未优化（`BsVm.Runtime.csproj` 没有 `<Optimize>`，默认 Debug 构建使 JIT 采用 MinOpts）。已加入 `<Optimize>true</Optimize>`，同一基准中热循环约 160–180 倍（E01 当次 181.6 倍；plain 1.98 ms，protected 360 ms）。剩余开销在解释器设计：每条 IL 约 8–9 ns，槽位为 32 字节且含对象引用，每次 push/pop 都复制并触发 GC 写屏障。热循环所用的 Ops 常规路径没有装箱或分配；装箱与数组分配发生在每次调用边界。D12 的性能阈值仍为空，本步不设阈值。热路径方法仍不适合保护（D6）。
 - **G02**：未改写方法仍引用的字面量，其 UTF-16 副本保留在元数据堆中（第 12 节已知限制）。
 - **未运行**：D01–D04（Avalonia ComplexDemo，需用户同意才能用 `-RunUi`）；F03（目标程序未收到）。
+- **需重跑**：上面的 D 组 PASS 是在 `BsVm.Runtime.csproj` 加入 `<Optimize>true</Optimize>` 之前得到的。加入后，D 组需要在新运行时上重跑（会动鼠标，需用户同意）。
 - **未做**：STEP 6 自审；STEP 8 交叉审查（DeepSeek 与 Claude Opus）。未提交（需用户确认）。
 - **未覆盖**：实例方法带参数时的 `ldarg` 索引（夹具只有无参的实例方法 `InstanceField`，`ArgIndex` 的实例方法分支只被 `this` 覆盖）；跨程序集的 `skipVisibility`；fault 处理器；`no.` 前缀；`foreach` 结构体枚举器；Avalonia 目标程序。
 - **两遍法 token 稳定性**：加入新引用与资源后，基准 A15–A17、B 组、I 组都通过，即 pass 2 的 holder token 与 blob 内 token 一致（第 8 步校验同时检查）。
