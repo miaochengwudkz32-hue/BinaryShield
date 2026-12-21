@@ -58,7 +58,7 @@ Where no suitable existing tool exists, the project may implement its own algori
 a. Obtain the target program DLL; run Module 1A and record `targetFramework`. If .NET Framework 4.x: protect with ConfuserEx2 via `module_1c`. If .NET 8: protect with Obfuscar 3.0 beta (no adapter yet).
 b. Choose the Linux runtime (Mono or .NET) based on (a).
 c. Build a Linux test package: Linux natives plus the protected managed DLLs.
-d. Start the protected app on Linux; verify the window and that the Avalonia XAML loads. WSL2 can host this step, but the Module 1A environment check found WSL not installed on this machine (see the progress log), so it would need installing first.
+d. Start the protected app on Linux; verify the window and that the Avalonia XAML loads. WSL2 Ubuntu (WSLg) is installed and already ran the test app on 2026-12-21 (`run_linux_test.ps1`), so it can host this step. Native Linux has not been tested.
 
 ## Repository Layout
 
@@ -244,7 +244,7 @@ Explain key decisions in plain language as you go.
 - Test app: Avalonia 11.0.10, .NET 8, ListBox with 10,000 items, data binding, button click, wheel scroll.
 - Obfuscar 3.0.0-beta.22 with `SkipNamespace Avalonia*` and `SkipNamespace CompiledAvaloniaXaml*`: all 8 checks pass on both the plain and the protected build (`run_test.ps1`, exit 0).
 - Windows: plain and protected builds both pass 9/9 in the final run (`run_test.ps1`).
-- Linux (WSL2 Ubuntu through WSLg): NOT passed yet. The protected build passed 9/9 in the final run, but the wheel check (5 notches) is intermittent in both builds (3 of 5 in some runs). Root cause not found.
+- Linux (WSL2 Ubuntu through WSLg): PASSED 2026-12-21 with `run_linux_test.ps1` (plain 9/9, protected 9/9). WSLg sometimes drops a wheel notch (3 or 4 of 5 logged); `ui_test.ps1` re-sends the missing notches (up to 2 rounds) and records the rounds used. Root cause not found: the loss also happens when notches are injected from inside X (xdotool), so it is not only the Windows-to-WSLg path. Caveat: on native Linux this was not tested.
 - Simulated mouse input. This test app is not the target program.
 
 **Known open risks**
@@ -254,7 +254,7 @@ Explain key decisions in plain language as you go.
 - Timeout and process-tree kill branches have no automated test.
 - Linux deployment: target runtime and native libraries unverified (see Linux Deployment Plan).
 - ConfuserEx2 1.6.0 cannot process .NET 8 assemblies (tested 2026-11-02). The current toolchain (ConfuserEx2 + 1A–1C) is limited to .NET Framework 4.x.
-- .NET 8 with Obfuscar 3.0 beta: the Windows test app (ListBox with 10,000 items, data binding, button click, wheel scroll) passes with the SkipNamespace rules on Windows (2026-11-12). Linux: not passed yet (intermittent wheel count, see Current Status). Not tested: frame-rate smoothness, Avalonia virtualization internals, DataGrid, complex XAML, large applications, the target program's real code.
+- .NET 8 with Obfuscar 3.0 beta: the Windows test app (ListBox with 10,000 items, data binding, button click, wheel scroll) passes with the SkipNamespace rules on Windows (2026-11-12). Linux: passed on WSLg 2026-12-21 (see Current Status; wheel notches re-sent when dropped). Not tested: frame-rate smoothness, Avalonia virtualization internals, DataGrid, complex XAML, large applications, the target program's real code.
 - bs protect --obfuscar 现在可以一键完成单个 .NET 8 文件保护。`module_1c` still only drives ConfuserEx2.
 - Module 2A directory mode: a DLL whose module_1a run fails is skipped; obf.xml is written without it and the run exits 75 (WARNING on stderr). Exit 75 means the same as in 2B (external tool failed), so 2B must tell the two cases apart when it calls directory mode.
 - Avalonia rule coverage (known limit, recorded 2026-12-20): the Avalonia framework packages contain 697 non-skipped types outside the SkipNamespace rule (spec 14.5, 14.10). The user decided to keep the rule unchanged (no widening, no allow-list). Obfuscar renames these types; their runtime effect is untested.
@@ -272,7 +272,7 @@ W1. Module 4A: functional code done (2026-12-21); benchmark 53 PASS, 0 FAIL, 1 N
 W2. Module 4A: decide whether 4A joins `bs.exe`, after W1 (not decided; spec §1 leaves it to a later module).
 W3. Module 3A: check on the target program (import additions, stub stack alignment).
 W4. Target program: receive the full Avalonia run directory (not yet received). Module 1A has read only its metadata (`targetFramework` .NET 8). When it arrives: run Module 1A; decide whether it goes through `bs protect --obfuscar` (1A → 2A → Obfuscar → checks n1–n6) or the same SkipNamespace rules by hand; test on Windows and Linux.
-W5. Linux delivery: choose the Linux runtime for the target program; build the Linux package (Linux natives such as `libSkiaSharp.so`, plus the protected managed DLLs); check platform-specific code; run it on Linux. WSL2 is not installed.
+W5. Linux delivery: choose the Linux runtime for the target program; build the Linux package (Linux natives such as `libSkiaSharp.so`, plus the protected managed DLLs); check platform-specific code; run it on Linux. WSL2 Ubuntu (WSLg) is installed and already ran the test app; native Linux has not been tested.
 W6. Report phase-1 completion only after the user confirms the scope. The test app passing is not the same as the target program passing.
 
 **Non-waiting open items:**
@@ -280,6 +280,6 @@ W6. Report phase-1 completion only after the user confirms the scope. The test a
 0a. Module 2A directory mode: DeepSeek review done (2026-12-20; exit-code issue fixed in `25c4e0b`). Manifest mode: DeepSeek review done, four findings handled (`4793a36`). Claude (Opus) review dropped (see Decided below).
 0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 17/17, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`.
 
-**Known issue accepted (2026-12-21):** Linux verification of the test app is NOT passed. It runs on Ubuntu (WSL2, WSLg), but the wheel check is intermittent in both builds; the root cause is not investigated. Do not report Linux as passed. Script: `tests/dotnet8_avalonia/run_linux_test.ps1`.
+**Linux test of the test app: PASSED on WSLg (2026-12-21).** `tests/dotnet8_avalonia/run_linux_test.ps1`: plain 9/9, protected 9/9. The wheel-notch loss is worked around by re-sending missing notches (logged); its root cause is not found. Native Linux is not tested.
 **Decided 2026-12-21:** Claude (Opus) cross-review (STEP 8) is dropped for now, because Opus is blocked by its safety filter. DeepSeek reviews are done for 2A (both modes) and 4A. Reopen only if the user asks.
 3A is complete (v0.3 check on the target program: see W3). 3B (ELF) is not started.

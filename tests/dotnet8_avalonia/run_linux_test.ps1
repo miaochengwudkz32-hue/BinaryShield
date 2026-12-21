@@ -99,8 +99,9 @@ if ($LASTEXITCODE -ne 0) { Write-Host "[setup of X11 libraries failed]" -Foregro
 $buildWsl = To-WslPath $build
 $protWsl  = To-WslPath $prot
 $linuxEnv = "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 LD_LIBRARY_PATH=$syslibsWsl/usr/lib/x86_64-linux-gnu"
-# Known issue: under WSLg the plain build sometimes logs only 3 of 5 wheel notches.
-# The 600 ms pause did not remove it in every run; the protected build logged 5 of 5 in every run so far.
+# Known issue: under WSLg a wheel notch is sometimes lost (3 or 4 of 5 logged). It also happens when the
+# notches are injected from inside the X server, so it is not only the Windows-to-WSLg path. The cause is
+# not found. ui_test.ps1 re-sends the missing notches (up to 2 rounds) and reports how many were needed.
 $common = @("-LinuxEnv", $linuxEnv, "-ButtonX", "95", "-ButtonY", "87", "-WheelDelayMs", "600", "-OutDir", $out)
 & powershell -NoProfile -ExecutionPolicy Bypass -File $uiTest -ExePath (Join-Path $build "ListDemo") -LinuxExe "$buildWsl/ListDemo" -Label linux_plain @common
 $plainCode = $LASTEXITCODE

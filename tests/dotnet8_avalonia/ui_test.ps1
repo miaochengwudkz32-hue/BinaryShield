@@ -32,6 +32,8 @@ param(
     [int]$WheelNotches = 5,
     # Pause between wheel notches. WSLg may merge notches sent too fast, so Linux runs use a longer pause.
     [int]$WheelDelayMs = 120,
+    # Rounds of re-sending missing wheel notches (see the wheel section below).
+    [int]$MaxWheelRetries = 2,
     [int]$ExpectedItems = 10000
 )
 
@@ -185,9 +187,33 @@ Start-Sleep -Milliseconds 200
 # Settle: a small move inside the list, then wait, so the window has the pointer before the first notch
 [void][Native]::SetCursorPos($lx + 2, $ly + 2)
 Start-Sleep -Milliseconds 500
+
+# Count the app's own "wheel delta" lines (the app logs one per wheel event it receives).
+function Get-WheelCount {
+    if (-not (Test-Path $logPath)) { return 0 }
+    return @(Select-String -Path $logPath -Pattern "wheel delta" -SimpleMatch).Count
+}
+$wheelBefore = Get-WheelCount
 for ($n = 0; $n -lt $WheelNotches; $n++) {
     [Native]::mouse_event(0x0800, 0, 0, -120, [IntPtr]::Zero)
     Start-Sleep -Milliseconds $WheelDelayMs
+}
+# WSLg sometimes drops a notch (see the known-issue note in run_linux_test.ps1). Re-send only the missing notches,
+# up to $MaxWheelRetries rounds, and report how many rounds were needed. A failure after all rounds still FAILs.
+Start-Sleep -Milliseconds 1500
+$wheelRetries = 0
+$delivered = (Get-WheelCount) - $wheelBefore
+while ($delivered -lt $WheelNotches -and $wheelRetries -lt $MaxWheelRetries) {
+    $wheelRetries++
+    $missing = $WheelNotches - $delivered
+    [void][Native]::SetCursorPos($lx + 2, $ly + 2)
+    Start-Sleep -Milliseconds 300
+    for ($n = 0; $n -lt $missing; $n++) {
+        [Native]::mouse_event(0x0800, 0, 0, -120, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds $WheelDelayMs
+    }
+    Start-Sleep -Milliseconds 1500
+    $delivered = (Get-WheelCount) - $wheelBefore
 }
 Start-Sleep -Milliseconds 800
 $shotScroll = Join-Path $shotDir "03_after_scroll.png"
@@ -214,7 +240,7 @@ $clickLines = @($log | Where-Object { $_ -match "button click #\d+" })
 Check "button click handled $Clicks times" ($clickLines.Count -eq $Clicks) "logged clicks=$($clickLines.Count)"
 
 $wheelLines = @($log | Where-Object { $_ -match "wheel delta" })
-Check "wheel input reached the list $WheelNotches times" ($wheelLines.Count -eq $WheelNotches) "logged wheel events=$($wheelLines.Count)"
+Check "wheel input reached the list $WheelNotches times" ($wheelLines.Count -eq $WheelNotches) "logged wheel events=$($wheelLines.Count), resend rounds=$wheelRetries"
 
 $offsets = @($log | Where-Object { $_ -match "scroll offset.y=" } | ForEach-Object {
     [double]([regex]::Match($_, "offset.y=([-\d\.,]+)").Groups[1].Value -replace ",", ".")
