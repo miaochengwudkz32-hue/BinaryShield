@@ -1,0 +1,49 @@
+consts: 300,300,-2,5000000000,1.5,2.25,True,300
+locals: 6 10 9 10
+intarith: 10 4 21 2 1 3 7 4 -8 -7 56 0
+intarith-neg: -5 -9 -14 -3 -1 0 -5 -5 6 7 -28 -2
+unsigned: 3 2 8
+long: 9000000007 8999999993 63000000000 1285714285 5 0 9000000007 9000000007
+float: 8.5 7 15 1.875 1.5 5 2.75 0.8333333333333334 7.5
+compare-nan: False False True True False False True
+compare: True False False False False True True
+conv: -3 253 -3 65533 5 5 -3 4294967301 1.25 -3 4294967293 -3 4294967293 4294967293
+checked-ok: 5 5 6
+checked-conv-overflow THREW System.OverflowException: Arithmetic operation resulted in an overflow.
+checked-add-overflow THREW System.OverflowException: Arithmetic operation resulted in an overflow.
+branches: 118
+switch: three
+switch-default: other
+fields: 6 2 9
+fields-null THREW System.NullReferenceException: Object reference not set to an instance of an object.
+arrays: 30 a 16
+arrays-oob THREW System.IndexOutOfRangeException: Index was outside the bounds of the array.
+arrayinit: 77 4 4
+typeof: String Animal
+boxing: 42 hi hi
+boxing-cast-fail THREW System.InvalidCastException: Unable to cast object of type 'System.Int32' to type 'System.String'.
+prim-local-arg: 8|80|7|40
+prim-hashes: 15|94|1074003968
+prim-equality: TTTF
+prim-instance: 9|-4|9
+prim-array: 8|3
+dispatch-virtual: 25
+dispatch-interface: 28
+strings: 14 True
+calls: dog 9 animal 42
+newobj: 16 5 x
+generic-calls: 5 g
+lambdas: 11 6 10
+events: hits=2
+exc-none: try;ok;finally;
+exc-typed-catch: try;caught:boom;finally;
+exc-div-catch: try;div;finally;
+rethrow-none: body;inner-finally;
+rethrow-inner: inner-catch;inner-finally;outer:ArgumentException;
+return-in-try: 5 tally=1
+division: 3 1
+division-zero THREW System.DivideByZeroException: Attempted to divide by zero.
+division-overflow THREW System.OverflowException: Arithmetic operation resulted in an overflow.
+static-init: 42 cctor
+recurse: 20100
+hotloop: 499500

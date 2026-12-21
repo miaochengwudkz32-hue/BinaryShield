@@ -1,7 +1,7 @@
 # 依赖与版本登记（dependencies.md）
 
 > 本文件登记项目实际使用的库和版本。README 的"锁定技术栈"若有调整，必须在此记录原因。
-> 最近更新：2026-11-20
+> 最近更新：2026-12-20（新增 Module 4A 依赖）
 
 ## 已确认的技术决策（Module 1A，经人工确认）
 
@@ -64,3 +64,13 @@
 
 - [ ] 构建阶段实际下载 dnlib.dll 并核对内部 `lib/` 目标目录名
 - [ ] 需要一个测试用 .dll（含字符串字面量 + 一个 `Avalonia.*` 命名空间），计划用 csc 现场编译生成
+
+## Module 4A 新增依赖（2026-12-20，IL 虚拟化改写器 `module_4a`）
+
+| 用途 | 库 / 工具 | 版本 | 来源 | 状态 |
+|------|-----------|------|------|------|
+| .NET IL 读/写（4A 改写器，仅 `src/dotnet/module_4a`） | AsmResolver.DotNet | 6.1.0（MIT；传递依赖 AsmResolver、AsmResolver.PE、AsmResolver.PE.File，同版本） | NuGet 包 `asmresolver.dotnet.6.1.0.nupkg`，`.nupkg.sha512`（base64）`t/gbDlTCj8bd9VRRWyhOhlFC1zL7s43bXNyeE80jiRDkGutrAY8EsqgRo3fKRHEp7kb29dm8cT3xkI+pDtqadg==`；由 `module_4a.csproj` 的 `PackageReference` 拉取 | ✅ 已编译；4A 基准 47/47 通过（2026-12-20）。用户在 STEP 1 选定（D1） |
+| JSON 读写（4A：vm.json、vm-report.json、deps.json） | System.Text.Json | .NET 8 框架自带 | 框架程序集，不是新增包（spec 第 5 节第 2 步） | ✅ |
+| 4A 运行时（随改写副本分发） | BsVm.Runtime | 1.0.0.0（本仓库项目，`src/dotnet/module_4a/runtime`，net8.0 类库） | 本仓库源码，无外部包 | ✅ 已编译，由 `module_4a` 复制到输出目录 |
+
+说明：`module_4a` 与 `BsVm.Runtime` 都只用于 .NET 8 程序集。锁定依赖表（CLAUDE.md）中 4A 未出现，待用户确认 v0.4 后再更新 CLAUDE.md。
