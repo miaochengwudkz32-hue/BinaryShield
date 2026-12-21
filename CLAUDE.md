@@ -32,7 +32,7 @@ Where no suitable existing tool exists, the project may implement its own algori
 | Version | Scope                                              | Acceptance Test                                          | Status |
 |---------|----------------------------------------------------|----------------------------------------------------------|--------|
 | v0.1    | Namespace classifier + ConfuserEx2 config generator | Config file correctly excludes all Avalonia.* namespaces | Done (1A, 1B) |
-| v0.2    | CLI wrapper: one command runs full pipeline         | Protected binary runs; Avalonia UI smooth                | Wrapper done (1C); real-app window verified; target DLL pending |
+| v0.2    | CLI wrapper: one command runs full pipeline         | Protected binary runs; Avalonia UI smooth                | Wrapper done (1C); real-app window verified; target program DLL pending |
 | v0.3    | PE 字符串保护（Module 3A）                           | Protected PE runs with the same output; plaintext strings not found by static search; Avalonia native DLLs byte-identical | Complete (Module 3A; benchmark 36/36; merged to main at `4f6bc91`; target program not yet verified) |
 | v1.0    | Unified CLI, all targets, test suite                | All benchmarks pass; protection on Windows, protected output runs on Linux (see Linux Deployment Plan) | Not started |
 
@@ -40,17 +40,17 @@ Where no suitable existing tool exists, the project may implement its own algori
 
 **Decision: Plan A.** Protection stays on Windows. Modules 1A–1C and ConfuserEx2 1.6.0 run on Windows, unchanged. The protected output is then copied to Linux and run there. BinaryShield itself never runs on Linux.
 
-**Precondition (confirmed 2026-11-08):** the target program is an Avalonia program, and it must run on both Windows and Linux. The WPF DLL analyzed on 2026-11-05 is not the target and is void. Avalonia runs on Linux, so this plan applies again. The target framework is still unverified (see prerequisite 1).
+**Precondition (confirmed 2026-11-08):** the target program is an Avalonia program, and it must run on both Windows and Linux. The WPF DLL analyzed on 2026-11-05 is not the target and is void (see the progress log 2026-11-08). Avalonia runs on Linux, so this plan applies again. The target framework is still unverified (see prerequisite 1).
 
 **Why:**
-- ConfuserEx2 keeps its `normal` protection strength for .NET Framework 4.x. For .NET 8, ConfuserEx2 cannot process the assemblies, so **Obfuscar 3.0 beta is the protection engine for .NET 8 targets**. Its protection set is much thinner (mainly renaming and string hiding), so .NET 8 targets get less protection.
+- ConfuserEx2 keeps its `normal` protection strength for .NET Framework 4.x. For .NET 8, ConfuserEx2 cannot process the assemblies (see the progress log 2026-11-02), so **Obfuscar 3.0 beta is the protection engine for .NET 8 targets**. Its protection set is much thinner (mainly renaming and string hiding), so .NET 8 targets get less protection.
 - No porting: 1A–1C stay on .NET Framework 4.x. There is no .NET 8 rewrite. Module 2A (Obfuscar config generator) exists since 2026-11-20, but it only writes the config; Obfuscar is still run by hand, and 2A is not connected to 1C.
 - Protected managed assemblies are IL, so the same DLLs can run on Linux once the runtime matches.
 
 **Not planned:** porting 1A–1C to Linux; protecting native binaries on Linux (the v0.3 LIEF work stays separate).
 
 **Prerequisites not yet verified:**
-1. **Target app target framework.** Our test app targets .NET Framework 4.7, which does not run natively on Linux. It would need Mono, and Avalonia on Mono is untested. If the target program targets .NET 6 or later, ConfuserEx2 1.6.0 cannot protect it: it fails even with no protections (`preset="none"`), with `TypeResolveException` for `System.Runtime 8.0.0.0` (tested 2026-11-02, see the progress log). The root cause is inferred and no workaround was tried. Module 1A reports `targetFramework`; check it on the target program DLL first.
+1. **Target app target framework.** Our test app targets .NET Framework 4.7, which does not run natively on Linux. It would need Mono, and Avalonia on Mono is untested. If the target program targets .NET 6 or later, ConfuserEx2 1.6.0 cannot protect it: it fails even with no protections (`preset="none"`), with `TypeResolveException` for `System.Runtime 8.0.0.0` (tested 2026-11-02, see the progress log). The root cause is inferred and no workaround was tried. Module 1A reports `targetFramework`; check it on the client DLL first.
 2. **Native libraries must be replaced.** 1C copies Windows natives (for example `libSkiaSharp.dll` in `x64\` and `x86\`) into `protected\`. Those do not load on Linux. The Linux package needs the Linux natives (for example `libSkiaSharp.so`). Native files are not IL, so ConfuserEx2 does not touch them. The package step is not written yet.
 3. **Platform-specific code is not checked.** Windows-only P/Invoke, registry access and backslash paths are not detected by the static checks. They need manual review or a run on Linux.
 
@@ -58,7 +58,7 @@ Where no suitable existing tool exists, the project may implement its own algori
 a. Obtain the target program DLL; run Module 1A and record `targetFramework`. If .NET Framework 4.x: protect with ConfuserEx2 via `module_1c`. If .NET 8: protect with Obfuscar 3.0 beta (no adapter yet).
 b. Choose the Linux runtime (Mono or .NET) based on (a).
 c. Build a Linux test package: Linux natives plus the protected managed DLLs.
-d. Start the protected app on Linux; verify the window and that the Avalonia XAML loads. WSL2 can host this step, but the Module 1A environment check found WSL not installed on this machine, so it would need installing first.
+d. Start the protected app on Linux; verify the window and that the Avalonia XAML loads. WSL2 can host this step, but the Module 1A environment check found WSL not installed on this machine (see the progress log), so it would need installing first.
 
 ## Repository Layout
 
@@ -208,10 +208,11 @@ Explain key decisions in plain language as you go.
 
 **Module 1C — COMPLETE ✅** — CLI wrapper (`module_1c.exe protect`). Commits: `fe065ac` (initial), `2ff8131`, `093da0c`, `38bac04`, `91d6685`, `b3aa69f` (review fixes; app config and dependency subdirectories copied; checks normalised). Benchmark all PASS.
 
-**Module 2A — COMPLETE ✅** — Obfuscar 3.0 config generator (`module_2a.exe`, .NET 8 only). Commits: `0f95de4` (initial), `4793a36` (DeepSeek review fixes).
+**Module 2A — COMPLETE ✅** — Obfuscar 3.0 config generator (`module_2a.exe`, .NET 8 only; manifest input and directory input). Commits: `0f95de4` (initial), `4793a36` (DeepSeek review fixes), `f0aa97f` (directory input, benchmark 50/50), review-fix commits (benchmark 63/63; spec 14.12).
 - Writes `obf.xml`: `InPath`/`OutPath`/`Module` are absolute; `OutPath` = `<config dir>\protected`; one `SkipNamespace rx` (Avalonia rule); `KeepPublicApi`/`HidePrivateApi` = true.
 - Benchmarks (`tests/benchmarks/test_module_2a.ps1`): **P 15/15** (Obfuscar 3.0.0-beta.22 accepts the regex rule and skips the right namespaces; control shows the anchors matter), **A 35/35** (module contract: exit codes, XML content, edge cases, incl. the Haiku 5.5 cross-review fixes), **B 8/8** (end to end on a .NET 8 sample; protected output matches the plain output).
 - Not done: the pipeline does not run Obfuscar; 2A is not connected to 1C. STEP 8: DeepSeek review done (fixes in `4793a36`); Opus review skipped because Opus was repeatedly blocked by its safety filter, so the cross-review is one-sided.
+- Directory input (2026-12-20; spec `src/dotnet/module_2a/spec.md` section 14): `module_2a.exe <dir> <obf.xml> [--exclude <glob>]...` runs module_1a on each top-level DLL and merges the .NET 8 managed DLLs into one `obf.xml`, one `SkipNamespace rx` per `<Module>` (rule unchanged). Benchmark `tests/benchmarks/test_module_2a_dir.ps1`: **63/63 PASS** (G0 11/11, D 29/29, X 13/13, E 9/9, R 1/1). Manifest mode unchanged. Known limit: Obfuscar does not hide `const` string values (spec 14.10). Review fixes (2026-12-20): `--exclude` now runs before module_1a; a non-zero module_1a exit skips that DLL with a reason and a stderr WARNING, writes obf.xml and exits 75 (spec 14.12). STEP 8 for directory mode: DeepSeek review done (2026-12-20; one real issue, the exit code, now fixed; the other claims were checked against the code and refuted or judged low risk); Claude (Opus) review not done.
 
 **Module 2B — COMPLETE ✅** — unified CLI `bs.exe` (`analyze`, `protect`). Source `src/dotnet/module_2b/Program.cs`; spec `src/dotnet/module_2b/spec.md`; deployment `deploy.ps1` (builds into `dist\`).
 - Routes by `targetFramework` from 1A: .NET Framework 4.x → 1C (called unchanged); .NET 8 → 1A → 2A → Obfuscar → checks n1–n6 (2B orchestrates).
@@ -244,13 +245,16 @@ Explain key decisions in plain language as you go.
 - Timeout and process-tree kill branches have no automated test.
 - Linux deployment: target runtime and native libraries unverified (see Linux Deployment Plan).
 - ConfuserEx2 1.6.0 cannot process .NET 8 assemblies (tested 2026-11-02). The current toolchain (ConfuserEx2 + 1A–1C) is limited to .NET Framework 4.x.
-- .NET 8 with Obfuscar 3.0 beta: the Windows test app (ListBox with 10,000 items, data binding, button click, wheel scroll) passes with the SkipNamespace rules on Windows (2026-11-12). Linux: not passed yet (intermittent wheel count, see Current Status). Not tested: frame-rate smoothness, Avalonia virtualization internals, DataGrid, complex XAML, large applications, the target program's real code.
+- .NET 8 with Obfuscar 3.0 beta: the Windows test app (ListBox with 10,000 items, data binding, button click, wheel scroll) passes with the SkipNamespace rules on Windows (2026-11-12). Linux: not passed yet (intermittent wheel count, see Current Status). Not tested: frame-rate smoothness, Avalonia virtualization internals, DataGrid, complex XAML, large applications, the client's real program.
 - Obfuscar 3.0 beta is run by hand: module_2a writes the config, but `module_1c` still only drives ConfuserEx2. A one-command .NET 8 pipeline (2A config + Obfuscar run + checks) does not exist yet.
+- Module 2A directory mode: a DLL whose module_1a run fails is skipped; obf.xml is written without it and the run exits 75 (WARNING on stderr). Exit 75 means the same as in 2B (external tool failed), so 2B must tell the two cases apart when it calls directory mode.
+- Avalonia rule coverage (known limit, recorded 2026-12-20): the Avalonia framework packages contain 697 non-skipped types outside the SkipNamespace rule (spec 14.5, 14.10). The user decided to keep the rule unchanged (no widening, no allow-list). Obfuscar renames these types; their runtime effect is untested.
 - Module 3A: the "signed" refusal checks only embedded Authenticode signatures; catalog-signed system files are not detected. Accepted limitation (decided 2026-11-20).
 - Module 3A: LIEF 1.0.0 (MinGW build, `LIEF_ASM=OFF`) passes the PE-parse gate and the PE-writer gate (new section, entry point, same output when run). The earlier defect (the writer did not update the COFF symbol table pointer) is fixed: the writer updates it, and the final check compares the symbol tables. Disassembly uses Capstone 5.0.9; the RIP-relative LEA gate passes. See `src/native/module_3a/spec.md` section 2.3.
 
 **Next task:**
-0a. STEP 8 for module_2a: DeepSeek review done; its four findings were verified and handled (`4793a36`). Opus review skipped (blocked by its safety filter). Open only if a second reviewer is wanted.
+0. `bs.exe protect` accepts a directory (Module 2B). Write its spec first (`src/dotnet/module_2b/spec.md`, new section), wait for confirmation, then benchmark, then code. 2A directory mode is done (see Module 2A above).
+0a. STEP 8 for module_2a directory mode: DeepSeek review done (2026-12-20; one real issue, the exit code, fixed in `25c4e0b`; the other claims checked against the code). Claude (Opus) review not done. Manifest mode: DeepSeek review done and its four findings handled (`4793a36`); Opus review skipped (blocked by its safety filter).
 0b. Module 2B (`bs.exe`): complete 2026-11-20 (R 17/17, E 10/10, F 8/8); `deploy.ps1` assembles `dist\`. Also decide whether the target program's .NET 8 DLL is run through 1A, then 2A, then Obfuscar.
 1. Linux verification of the test app is NOT passed yet. The app runs on Ubuntu (WSL2, WSLg), but the wheel check is intermittent in both builds. Decide: debug the input path (plan: send wheel events with xdotool inside Ubuntu), or accept it as a known flake. Script: `tests/dotnet8_avalonia/run_linux_test.ps1`.
 2. Report phase-1 completion only after the user confirms the scope. The test app passing is not the same as the target program passing.

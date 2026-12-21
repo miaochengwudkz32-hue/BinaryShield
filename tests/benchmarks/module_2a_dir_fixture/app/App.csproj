@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>App</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\lib_a\A.csproj" />
+    <ProjectReference Include="..\lib_c\C.csproj" />
+    <ProjectReference Include="..\lib_fake\AvaloniaFake.csproj" />
+  </ItemGroup>
+</Project>

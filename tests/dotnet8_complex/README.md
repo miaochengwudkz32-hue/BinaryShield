@@ -22,7 +22,7 @@ Exit codes: 0 = all PASS; 1 = a check FAIL; 2 = prerequisite missing; 3 = build,
 
 ## How the test finds what to click
 
-The app writes its own layout to `app_test.log` next to the exe: `screen <window> <name> <x> <y>` (centre of each named control in physical screen pixels, from Avalonia's `PointToScreen`). `ui_test_complex.ps1` clicks those points directly. No per-machine coordinates are needed. On WSLg the window's target area includes decorations, so a formula based on the target program rectangle put clicks in the wrong place; `PointToScreen` avoids that.
+The app writes its own layout to `app_test.log` next to the exe: `screen <window> <name> <x> <y>` (centre of each named control in physical screen pixels, from Avalonia's `PointToScreen`). `ui_test_complex.ps1` clicks those points directly. No per-machine coordinates are needed. On WSLg the window's client area includes decorations, so a formula based on the client rectangle put clicks in the wrong place; `PointToScreen` avoids that.
 
 **Focus guard**: a click is sent only when the app window is the foreground window, checked before the move and again before the press. If focus is lost, later clicks are skipped and the run fails ("app stayed in front for every click"). This prevents clicks reaching another window (for example, a browser).
 
