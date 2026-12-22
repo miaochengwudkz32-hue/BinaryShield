@@ -182,6 +182,7 @@ namespace BinaryShield.Module1C
                     Directory.CreateDirectory(protectedDir);
                     foreach (string f in Directory.GetFiles(workProtected))
                     {
+                        if (Path.GetFileName(f).EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) continue;   // 决定 3：调试符号不进入输出
                         File.Copy(f, Path.Combine(protectedDir, Path.GetFileName(f)), true);
                     }
                     // 依赖连同子目录一起复制：SkiaSharp 等库的原生部分放在 x64\、x86\、arm64\ 等子目录中
@@ -539,6 +540,7 @@ namespace BinaryShield.Module1C
             {
                 string name = Path.GetFileName(f);
                 if (skipTopLevelName != null && string.Equals(name, skipTopLevelName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) continue;   // 决定 3：调试符号不进入输出
                 string dst = Path.Combine(dstDir, name);
                 if (!File.Exists(dst)) File.Copy(f, dst, true);
             }

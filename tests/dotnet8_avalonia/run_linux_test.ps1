@@ -99,9 +99,11 @@ if ($LASTEXITCODE -ne 0) { Write-Host "[setup of X11 libraries failed]" -Foregro
 $buildWsl = To-WslPath $build
 $protWsl  = To-WslPath $prot
 $linuxEnv = "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 LD_LIBRARY_PATH=$syslibsWsl/usr/lib/x86_64-linux-gnu"
-# Known issue: under WSLg a wheel notch is sometimes lost (3 or 4 of 5 logged). It also happens when the
-# notches are injected from inside the X server, so it is not only the Windows-to-WSLg path. The cause is
-# not found. ui_test.ps1 re-sends the missing notches (up to 2 rounds) and reports how many were needed.
+# Known issue: under WSLg a wheel notch is sometimes lost (3 or 4 of 5 logged). In both series checked (WSLg
+# and xdotool) the first round lost 1 or 2 notches; later rounds were 5/5. With xdotool injection the X server itself got only 4
+# presses, so that loss is before the app. With WSLg injection the X server got 4 and the app logged 3; whether
+# the app drops one is not verified. The cause is not found. ui_test.ps1 re-sends the missing notches (up to
+# 2 rounds) and reports how many were needed.
 $common = @("-LinuxEnv", $linuxEnv, "-ButtonX", "95", "-ButtonY", "87", "-WheelDelayMs", "600", "-OutDir", $out)
 & powershell -NoProfile -ExecutionPolicy Bypass -File $uiTest -ExePath (Join-Path $build "ListDemo") -LinuxExe "$buildWsl/ListDemo" -Label linux_plain @common
 $plainCode = $LASTEXITCODE

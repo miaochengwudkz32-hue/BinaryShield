@@ -9,6 +9,8 @@
 #   4. 所有 Avalonia 命名空间 skip = true
 #   5. 所有 CompiledAvaloniaXaml 与 CompiledAvaloniaXaml.* 命名空间 skip = true（第二份样本 sample_xaml.dll）
 #   6. 陷阱命名空间（AvaloniaApp、CompiledAvaloniaXamlHelper、MyApp.Avalonia）skip = false
+#   D4-1..D4-5（2026-12-21，决定 D4，spec 第 10 节）：损坏的文件非零退出码、写出 JSON、isManaged 为 null；原生 PE 与托管程序保持退出码 0。
+#   D4-7..D4-14（2026-12-21，用户确认）：项数少于 15，或可选头装不下 NumberOfRvaAndSizes 声明的全部项 → 65；项数为 15 与 32 位原生 PE 仍为原生（退出码 0）。
 
 $here    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root    = (Resolve-Path (Join-Path $here '..\..')).Path
@@ -100,6 +102,193 @@ if (-not (Test-Path $sampleXaml)) {
     $trapBad = @($traps | Where-Object { $_.skip })
     Check '6. 陷阱命名空间（AvaloniaApp / CompiledAvaloniaXamlHelper / MyApp.Avalonia）skip=false' (($traps.Count -eq 3) -and ($trapBad.Count -eq 0)) "陷阱类型 $($traps.Count) 个, 误排除 $($trapBad.Count) 个"
 }
+
+# --- D4（2026-12-21，决定 D4，spec 第 10 节）：损坏的文件必须非零退出，并写出 JSON ---
+$d4Dir = Join-Path ([IO.Path]::GetTempPath()) ('bs_1a_d4_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $d4Dir | Out-Null
+
+# .NET 8 样本：复制到临时目录后再编译，避免在仓库里生成 bin/obj
+$s8Src = Join-Path $root 'tests\benchmarks\module_2a_fixture\Sample'
+$s8Dir = Join-Path $d4Dir 'sample8'
+$s8Out = Join-Path $d4Dir 'sample8_out'
+Copy-Item -LiteralPath $s8Src -Destination $s8Dir -Recurse
+& dotnet build (Join-Path $s8Dir 'Sample.csproj') -c Release -o $s8Out --nologo | Out-Null
+$s8Dll = Join-Path $s8Out 'Sample.dll'
+$s8Ok = Test-Path -LiteralPath $s8Dll
+
+# D4-1 输入：同一个样本，元数据签名 "BSJB" 覆盖为零（CLI 头仍在，所以是损坏的托管程序）
+$corruptDll = Join-Path $d4Dir 'corrupt.dll'
+$corruptOk = $false
+if ($s8Ok) {
+    $bytes = [IO.File]::ReadAllBytes($s8Dll)
+    $idx = -1
+    for ($i = 0; $i -lt $bytes.Length - 3; $i++) {
+        if ($bytes[$i] -eq 0x42 -and $bytes[$i+1] -eq 0x53 -and $bytes[$i+2] -eq 0x4A -and $bytes[$i+3] -eq 0x42) { $idx = $i; break }
+    }
+    if ($idx -ge 0) {
+        for ($k = 0; $k -lt 4; $k++) { $bytes[$idx + $k] = 0 }
+        [IO.File]::WriteAllBytes($corruptDll, $bytes)
+        $corruptOk = $true
+    }
+}
+# D4-2 输入：以 MZ 开头、其余全为零的 1024 字节文件（PE 头不可读）
+$badMzDll = Join-Path $d4Dir 'badmz.dll'
+$mzBytes = New-Object byte[] 1024
+$mzBytes[0] = 0x4D
+$mzBytes[1] = 0x5A
+[IO.File]::WriteAllBytes($badMzDll, $mzBytes)
+# D4-3 输入：纯文本，扩展名 .dll
+$textDll = Join-Path $d4Dir 'text.dll'
+[IO.File]::WriteAllText($textDll, 'this is not an assembly')
+# D4-4 输入：原生 PE，没有 CLI 头
+$nativeDll = Join-Path $d4Dir 'kernel32.dll'
+Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\kernel32.dll') -Destination $nativeDll
+
+function Invoke-D4Tool([string]$inPath, [string]$tag) {
+    $jsonPath = Join-Path $d4Dir ($tag + '.json')
+    if (Test-Path -LiteralPath $jsonPath) { Remove-Item -LiteralPath $jsonPath -Force }
+    & $tool $inPath $jsonPath
+    $code = $LASTEXITCODE
+    $written = Test-Path -LiteralPath $jsonPath
+    $j = $null
+    if ($written) { try { $j = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $j = $null } }
+    return [pscustomobject]@{ Code = $code; Written = $written; Json = $j }
+}
+function Get-D4Input($r) {
+    if ($null -eq $r.Json -or $null -eq $r.Json.input) { return $null }
+    return $r.Json.input
+}
+function Format-D4Detail($r) {
+    if (-not $r.Written) { return "exit=$($r.Code), JSON not written" }
+    $inp = Get-D4Input $r
+    if ($null -eq $inp) { return "exit=$($r.Code), JSON has no input object" }
+    $names = @($inp.PSObject.Properties.Name)
+    $m = 'missing'
+    if ($names -contains 'isManaged') { if ($null -eq $inp.isManaged) { $m = 'null' } else { $m = [string]$inp.isManaged } }
+    $e = 'missing'
+    if ($names -contains 'error') { $e = [string]$inp.error }
+    if ($e.Length -gt 90) { $e = $e.Substring(0, 90) + '...' }
+    return "exit=$($r.Code), isManaged=$m, error=$e"
+}
+function Test-D4Damaged($r) {
+    $inp = Get-D4Input $r
+    if (-not $r.Written -or $null -eq $inp) { return $false }
+    $names = @($inp.PSObject.Properties.Name)
+    return (($r.Code -eq 65) -and ($names -contains 'isManaged') -and ($null -eq $inp.isManaged) -and ($names -contains 'error') -and (-not [string]::IsNullOrEmpty([string]$inp.error)))
+}
+function Test-D4Native($r) {
+    $inp = Get-D4Input $r
+    return (($r.Code -eq 0) -and $r.Written -and ($null -ne $inp) -and ($inp.isManaged -eq $false))
+}
+function Test-D4Managed($r) {
+    $inp = Get-D4Input $r
+    return (($r.Code -eq 0) -and $r.Written -and ($null -ne $inp) -and ($inp.isManaged -eq $true))
+}
+
+$dmgName = 'D4-{0} {1}：退出码 65，写出 JSON，isManaged 为 null，error 非空'
+if (-not $corruptOk) {
+    Check ($dmgName -f 1, '损坏的托管 DLL（BSJB 被覆盖）') $false 'fixture not built (dotnet build or BSJB not found)'
+} else {
+    $r1 = Invoke-D4Tool $corruptDll 'd4_1'
+    Check ($dmgName -f 1, '损坏的托管 DLL（BSJB 被覆盖）') (Test-D4Damaged $r1) (Format-D4Detail $r1)
+}
+$r2 = Invoke-D4Tool $badMzDll 'd4_2'
+Check ($dmgName -f 2, '文件头 MZ 之后全为零（PE 头不可读）') (Test-D4Damaged $r2) (Format-D4Detail $r2)
+$r3 = Invoke-D4Tool $textDll 'd4_3'
+Check ($dmgName -f 3, '纯文本、扩展名 .dll') (Test-D4Damaged $r3) (Format-D4Detail $r3)
+$r4 = Invoke-D4Tool $nativeDll 'd4_4'
+Check 'D4-4 原生 PE（没有 CLI 头）：退出码 0，写出 JSON，isManaged 为 false' (Test-D4Native $r4) (Format-D4Detail $r4)
+if (-not $s8Ok) {
+    Check 'D4-5 未改动的 .NET 8 样本：退出码 0，写出 JSON，isManaged 为 true' $false 'fixture not built (dotnet build failed)'
+} else {
+    $r5 = Invoke-D4Tool $s8Dll 'd4_5'
+    Check 'D4-5 未改动的 .NET 8 样本：退出码 0，写出 JSON，isManaged 为 true' (Test-D4Managed $r5) (Format-D4Detail $r5)
+}
+# D4-6 输入：文件被另一个进程独占打开，读不到。spec 第 10.2 节 (f)：退出码 66，不写 JSON。
+$lockedDll = Join-Path $d4Dir 'locked.dll'
+[IO.File]::WriteAllBytes($lockedDll, $mzBytes)
+$lockStream = [IO.File]::Open($lockedDll, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+try {
+    $r6 = Invoke-D4Tool $lockedDll 'd4_6'
+} finally {
+    $lockStream.Close()
+}
+Check 'D4-6 文件被独占（读不到）：退出码 66，不写 JSON' (($r6.Code -eq 66) -and (-not $r6.Written)) (Format-D4Detail $r6)
+# --- D4-7..D4-11（2026-12-21，用户确认）：数据目录项数与可选头大小检查 ---
+# 只改项数或可选头大小，其余字节不动。第 14 项的 RVA 在原生 PE 中为 0。
+function Get-PeLayout([byte[]]$b) {
+    $pe = [BitConverter]::ToInt32($b, 0x3C)
+    $opt = $pe + 24
+    $magic = [BitConverter]::ToUInt16($b, $opt)
+    $countAt = $opt + 108
+    if ($magic -eq 0x10B) { $countAt = $opt + 92 }
+    return [pscustomobject]@{ Magic = $magic; SizeAt = $pe + 20; CountAt = $countAt }
+}
+function Set-PeBytes([byte[]]$b, [int]$at, [byte[]]$value) { [Array]::Copy($value, 0, $b, $at, $value.Length) }
+$pe64 = [IO.File]::ReadAllBytes($nativeDll)
+$lay64 = Get-PeLayout $pe64
+# D4-7 输入：原生 PE（PE32+），数据目录项数改为 14（没有第 14 项）
+$cnt14 = Join-Path $d4Dir 'cnt14.dll'
+$b7 = [byte[]]$pe64.Clone()
+Set-PeBytes $b7 $lay64.CountAt ([BitConverter]::GetBytes([uint32]14))
+[IO.File]::WriteAllBytes($cnt14, $b7)
+$r7 = Invoke-D4Tool $cnt14 'd4_7'
+Check 'D4-7 原生 PE，数据目录项数为 14（没有第 14 项）：退出码 65，写出 JSON，isManaged 为 null，error 非空' (Test-D4Damaged $r7) (Format-D4Detail $r7)
+# D4-8 输入：原生 PE（PE32+），可选头大小改为 200（装不下第 14 项，需要 232 字节）
+$optShort = Join-Path $d4Dir 'optshort.dll'
+$b8 = [byte[]]$pe64.Clone()
+Set-PeBytes $b8 $lay64.SizeAt ([BitConverter]::GetBytes([uint16]200))
+[IO.File]::WriteAllBytes($optShort, $b8)
+$r8 = Invoke-D4Tool $optShort 'd4_8'
+Check 'D4-8 原生 PE，可选头大小为 200（装不下第 14 项）：退出码 65，写出 JSON，isManaged 为 null，error 非空' (Test-D4Damaged $r8) (Format-D4Detail $r8)
+# D4-9 输入：原生 PE（PE32+），数据目录项数为 15（第 14 项存在且为 0）：边界值，仍是原生
+$cnt15 = Join-Path $d4Dir 'cnt15.dll'
+$b9 = [byte[]]$pe64.Clone()
+Set-PeBytes $b9 $lay64.CountAt ([BitConverter]::GetBytes([uint32]15))
+[IO.File]::WriteAllBytes($cnt15, $b9)
+$r9 = Invoke-D4Tool $cnt15 'd4_9'
+Check 'D4-9 原生 PE，数据目录项数为 15（边界值）：退出码 0，写出 JSON，isManaged 为 false' (Test-D4Native $r9) (Format-D4Detail $r9)
+# D4-12 输入：原生 PE（PE32+），数据目录项数改为 100，可选头大小保持 240（装不下 100 项）
+$cnt100 = Join-Path $d4Dir 'cnt100.dll'
+$b12 = [byte[]]$pe64.Clone()
+Set-PeBytes $b12 $lay64.CountAt ([BitConverter]::GetBytes([uint32]100))
+[IO.File]::WriteAllBytes($cnt100, $b12)
+$r12 = Invoke-D4Tool $cnt100 'd4_12'
+Check 'D4-12 原生 PE，数据目录项数为 100，可选头大小为 240（装不下全部项）：退出码 65，写出 JSON，isManaged 为 null，error 非空' (Test-D4Damaged $r12) (Format-D4Detail $r12)
+# D4-13 输入：原生 PE（PE32+），可选头大小改为 232（能装下 15 项，装不下 16 项）：边界值，判为损坏
+$opt232 = Join-Path $d4Dir 'opt232.dll'
+$b13 = [byte[]]$pe64.Clone()
+Set-PeBytes $b13 $lay64.SizeAt ([BitConverter]::GetBytes([uint16]232))
+[IO.File]::WriteAllBytes($opt232, $b13)
+$r13 = Invoke-D4Tool $opt232 'd4_13'
+Check 'D4-13 原生 PE，可选头大小为 232（装不下 16 项，边界值）：退出码 65，写出 JSON，isManaged 为 null，error 非空' (Test-D4Damaged $r13) (Format-D4Detail $r13)
+# D4-10 / D4-11：32 位原生 PE（PE32），取 SysWOW64 的 kernel32.dll 副本，检查 PE32 的偏移
+$k32Src = Join-Path $env:SystemRoot 'SysWOW64\kernel32.dll'
+if (-not (Test-Path -LiteralPath $k32Src)) {
+    Check 'D4-10 32 位原生 PE（PE32）：退出码 0，写出 JSON，isManaged 为 false' $false 'fixture missing: SysWOW64\kernel32.dll'
+    Check 'D4-11 32 位原生 PE（PE32），数据目录项数为 14：退出码 65，写出 JSON，isManaged 为 null，error 非空' $false 'fixture missing: SysWOW64\kernel32.dll'
+} else {
+    $k32 = Join-Path $d4Dir 'kernel32_32.dll'
+    Copy-Item -LiteralPath $k32Src -Destination $k32
+    $pe32 = [IO.File]::ReadAllBytes($k32)
+    $lay32 = Get-PeLayout $pe32
+    $r10 = Invoke-D4Tool $k32 'd4_10'
+    Check 'D4-10 32 位原生 PE（PE32）：退出码 0，写出 JSON，isManaged 为 false' ((Test-D4Native $r10) -and ($lay32.Magic -eq 0x10B)) (Format-D4Detail $r10)
+    $cnt32 = Join-Path $d4Dir 'cnt14_32.dll'
+    $b11 = [byte[]]$pe32.Clone()
+    Set-PeBytes $b11 $lay32.CountAt ([BitConverter]::GetBytes([uint32]14))
+    [IO.File]::WriteAllBytes($cnt32, $b11)
+    $r11 = Invoke-D4Tool $cnt32 'd4_11'
+    Check 'D4-11 32 位原生 PE（PE32），数据目录项数为 14：退出码 65，写出 JSON，isManaged 为 null，error 非空' (Test-D4Damaged $r11) (Format-D4Detail $r11)
+    # D4-14 输入：32 位原生 PE（PE32），可选头大小改为 216（能装下 15 项，装不下 16 项）：边界值，判为损坏
+    $opt216 = Join-Path $d4Dir 'opt216_32.dll'
+    $b14 = [byte[]]$pe32.Clone()
+    Set-PeBytes $b14 $lay32.SizeAt ([BitConverter]::GetBytes([uint16]216))
+    [IO.File]::WriteAllBytes($opt216, $b14)
+    $r14 = Invoke-D4Tool $opt216 'd4_14'
+    Check 'D4-14 32 位原生 PE（PE32），可选头大小为 216（装不下 16 项，边界值）：退出码 65，写出 JSON，isManaged 为 null，error 非空' (Test-D4Damaged $r14) (Format-D4Detail $r14)
+}
+Remove-Item -LiteralPath $d4Dir -Recurse -Force -ErrorAction SilentlyContinue
 
 # --- 汇总 ---
 Write-Host ""

@@ -3,7 +3,8 @@
 # takes screenshots, and checks the app's own test log.
 #
 # Two modes:
-#   Windows (default): starts ExePath directly.
+#   Windows (default): starts ExePath directly. It brings the window to the front first. If that fails, or a
+#                      click or wheel point is over another window, no input is sent and the run stops (exit 1).
 #   Linux (-LinuxExe):  starts the same binary inside Ubuntu (WSL2) with wsl.exe. The app's
 #                       window is shown through WSLg as a normal Windows window, so the same
 #                       mouse input and screenshots apply. ExePath must be the Windows path
@@ -52,10 +53,45 @@ public class Native {
     [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, IntPtr dwExtraInfo);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT pt);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
+
+    static uint ThreadOf(IntPtr hWnd) { uint pid; return GetWindowThreadProcessId(hWnd, out pid); }
+
+    // The top-level window under a screen point (IntPtr.Zero if none).
+    public static IntPtr RootWindowAt(int x, int y) {
+        POINT p; p.X = x; p.Y = y;
+        return GetAncestor(WindowFromPoint(p), 2);   // GA_ROOT = 2
+    }
+
+    // Makes hWnd the foreground window. Attaching to the foreground thread's input queue lets
+    // SetForegroundWindow work when this process was not started by the foreground application.
+    public static void ForceForeground(IntPtr hWnd) {
+        IntPtr fg = GetForegroundWindow();
+        uint fgThread = ThreadOf(fg);
+        uint me = GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+        if (IsIconic(hWnd)) ShowWindow(hWnd, 9);   // SW_RESTORE, only for a minimized window
+        BringWindowToTop(hWnd);
+        SetForegroundWindow(hWnd);
+        if (attached) AttachThreadInput(me, fgThread, false);
+    }
 }
 "@
 
 [void][Native]::SetProcessDPIAware()
+
+# The window in front before the test starts. Focus goes back to it at the end (Windows mode).
+$origFg = [Native]::GetForegroundWindow()
 
 $linuxMode = [bool]$LinuxExe
 $exeDir  = Split-Path -Parent $ExePath
@@ -119,6 +155,11 @@ function Stop-App {
     if ($proc -and -not $proc.HasExited) { try { $proc.Kill() } catch { } }
 }
 
+# Give focus back to the window that was in front before the test (Windows mode only).
+function Restore-Focus {
+    if (-not $linuxMode -and $origFg -ne [IntPtr]::Zero) { [Native]::ForceForeground($origFg) }
+}
+
 # Wait for the main window
 $hwnd = [IntPtr]::Zero
 for ($i = 0; $i -lt 60 -and $hwnd -eq [IntPtr]::Zero; $i++) {
@@ -159,15 +200,39 @@ function Wait-ScreenStable([IntPtr]$hwnd) {
 $settleTicks = Wait-ScreenStable $hwnd
 Check "UI rendered and stable before input" ($settleTicks -gt 0) "stable after $settleTicks x 500 ms"
 
-[void][Native]::SetForegroundWindow($hwnd)
+if ($linuxMode) {
+    [void][Native]::SetForegroundWindow($hwnd)
+} else {
+    # Windows: mouse input goes to the window in front, so ListDemo must be in front before any input.
+    [Native]::ForceForeground($hwnd)
+}
 Start-Sleep -Milliseconds 300
 $r = New-Object Native+RECT
 [void][Native]::GetWindowRect($hwnd, [ref]$r)
+if (-not $linuxMode) {
+    $front = ([Native]::GetForegroundWindow() -eq $hwnd)
+    Check "ListDemo is in front before input" $front "if not, no mouse input was sent"
+    if (-not $front) {
+        Stop-App
+        Restore-Focus
+        "SUMMARY: FAIL ($Label) - ListDemo could not be brought to the front; no mouse input was sent"
+        exit 1
+    }
+}
 $shotStart = Join-Path $shotDir "01_start.png"
 Save-WindowShot $hwnd $shotStart
 
-# Button clicks with real mouse input
-[void][Native]::SetCursorPos($r.Left + $ButtonX, $r.Top + $ButtonY)
+# Button clicks with real mouse input. Windows: a click is sent only if its point is over ListDemo.
+$cx = $r.Left + $ButtonX
+$cy = $r.Top + $ButtonY
+if (-not $linuxMode -and ([Native]::RootWindowAt($cx, $cy) -ne $hwnd)) {
+    Check "click point is over ListDemo" $false "point=($cx,$cy) is over another window; no click was sent"
+    Stop-App
+    Restore-Focus
+    "SUMMARY: FAIL ($Label) - the click point is over another window; no input was sent"
+    exit 1
+}
+[void][Native]::SetCursorPos($cx, $cy)
 Start-Sleep -Milliseconds 200
 for ($c = 0; $c -lt $Clicks; $c++) {
     [Native]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
@@ -182,6 +247,13 @@ Save-WindowShot $hwnd $shotClicks
 # Wheel scroll over the middle of the window (the list fills the lower part)
 $lx = $r.Left + [int](($r.Right - $r.Left) / 2)
 $ly = $r.Top + [int](($r.Bottom - $r.Top) * 0.6)
+if (-not $linuxMode -and ([Native]::RootWindowAt($lx, $ly) -ne $hwnd)) {
+    Check "wheel point is over ListDemo" $false "point=($lx,$ly) is over another window; no wheel input was sent"
+    Stop-App
+    Restore-Focus
+    "SUMMARY: FAIL ($Label) - the wheel point is over another window; no input was sent"
+    exit 1
+}
 [void][Native]::SetCursorPos($lx, $ly)
 Start-Sleep -Milliseconds 200
 # Settle: a small move inside the list, then wait, so the window has the pointer before the first notch
@@ -226,6 +298,7 @@ if ($linuxMode) {
     Check "app still running after input" (-not $proc.HasExited)
 }
 Stop-App
+Restore-Focus
 
 # Checks against the app's own log
 $log = @()

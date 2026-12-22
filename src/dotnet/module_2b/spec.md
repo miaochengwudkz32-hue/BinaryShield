@@ -1,6 +1,6 @@
 # Module 2B — 统一 CLI（bs.exe）· 规格文档
 
-> 状态：**已实现，基准全部通过**（2026-11-20）。`tests/benchmarks/test_module_2b.ps1`：R 18/18、E 10/10、F 8/8（F2、F3 用真实 ConfuserEx2 1.6.0 运行；R18 于 2026-12-21 加入）。`deploy.ps1` 组装扁平的 `dist\`（第 15 节）。
+> 状态：**已实现**（2026-11-20 首次全部通过；2026-12-21 最新运行）。`tests/benchmarks/test_module_2b.ps1`：R 19/19、E 13/13、F 10/10（F2、F3 用真实 ConfuserEx2 1.6.0 运行）。`tests/benchmarks/test_module_2b_dir.ps1`：全部 PASS，DV 的 UI 运行 NOT RUN（见 16.12）。`deploy.ps1` 组装扁平的 `dist\`（第 15 节）。
 > 已确认的决定（来自用户）：
 > - 入口 `bs.exe`，子命令 `analyze` 与 `protect`（决定 1）。
 > - 不支持的框架直接以 65 拒绝（决定 2）。
@@ -8,6 +8,7 @@
 > - 增加退出码 75，表示外部工具（ConfuserEx2 或 Obfuscar）失败。
 >
 > N1–N5 已于 2026-11-20 按推荐确认（第 9 节）。确认时另加了两处修正（第 13 节）：运行所需的 runtimeconfig/deps 文件要复制；`bs-report.json` 的字段与写入条件。
+> 注意：正文中标注 2026-12-21 的“决定 2、3”指当天用户的第 2、3 项决定（见 16.13）；本节第 5–7 行的“决定 1–3”是 2026-11-20 的决定。
 
 ---
 
@@ -39,7 +40,7 @@ out\
 │   ├── <程序>.dll/.exe   保护后的主程序
 │   └── 依赖、原生库子目录、.config（规则同 1C 的 CopyDependencies）
 ├── bs-report.json        ← 2B 汇总（字段见下）
-└── work\                 ← 中间产物，始终保留（与 1C 现状一致）
+└── work\                 ← 中间产物。运行成功（退出码 0）后删除；失败、复核 FAIL（3）或给 --keep-work 时保留（决定 2，见 16.13）
     ├── in\               原输入的工作副本（仅 .NET 8 路由）
     ├── manifest.json     1A 清单（仅 .NET 8 路由）
     ├── obf.xml           2A 配置（仅 .NET 8 路由）
@@ -61,7 +62,7 @@ out\
 
 ```
 bs analyze <输入.dll|exe> [输出.json]
-bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>]
+bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--keep-work]
 ```
 
 **`analyze`**：原样转发给 `module_1a.exe`，退出码照传（0、64、66）。
@@ -74,7 +75,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 
 **无参数或参数错误**：打印用法，退出码 64。与 1A、1B、2A 一致。1C 仍是 1（见第 12 节）。
 
-**不提供 `--keep-work`（N4）**：1C 解析了该选项，但代码中从未使用（已核实：`KeepWork` 只被赋值，没有被读取）；`work\` 实际上从不删除。2B 不复制这个空操作，`work\` 始终保留。修正 1C 的选项属于另一项任务。
+**`--keep-work`（N4 已由决定 2 取代，2026-12-21）**：可选，无值。运行成功（退出码 0）后保留 `out\work`；默认删除（决定 2，见 16.13）。失败、复核 FAIL 时无论如何保留。2B 自己删除 `out\work`，不把该选项传给 1C（1C 的 `--keep-work` 仍是空操作，修正属于另一项任务，见第 14 节）。
 
 ## 5. 路由规则
 
@@ -104,6 +105,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 6. 运行 `module_1c.exe protect <原输入> --out <out> --confuser <path>`。此时 `out` 必须不存在或为空，所以 2B 在这一步之前不得写 `out` 中的任何文件。
 7. 读取 1C 生成的 `out\report.json`，映射退出码（见第 7 节）。
 8. 写 `out\bs-report.json`。
+9. 退出码为 0 时删除 `out\work`（2026-12-21 决定 2；`--keep-work` 时保留）。失败或复核 FAIL 时不删除，供排查。
 
 ### .NET 8 路由（2B 编排）
 
@@ -111,9 +113,10 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 7. 在副本上运行 `module_1a.exe out\work\in\<name> out\work\manifest.json`。非 0 → 70。
 8. 运行 `module_2a.exe out\work\manifest.json out\work\obf.xml`。退出码 64、65、66、73 照传；其他非 0 → 70。
 9. 运行 `dotnet <GlobalTools.dll> out\work\obf.xml`，日志写到 `out\work\obfuscar.log`，超时 10 分钟。非 0、超时、或无法启动 `dotnet` → 75。
-10. 把 `out\work\protected\*` 复制到 `out\protected\`。再从原输入目录按 `CopyDependencies` 的规则复制依赖（子目录、原生库、`.config`、`*.deps.json`、`*.runtimeconfig.json`），跳过主程序名，与 1C 相同（N2）。
+10. 把 `out\work\protected\*` 复制到 `out\protected\`。再从原输入目录按 `CopyDependencies` 的规则复制依赖（子目录、原生库、`.config`、`*.deps.json`、`*.runtimeconfig.json`），跳过主程序名，与 1C 相同（N2）。不复制 `*.pdb`（决定 3）。
 11. 在 `out\protected\<name>` 上运行 `module_1a.exe`，输出 `out\work\manifest-protected.json`，用于第 8 节的复核。
 12. 执行第 8 节的复核，写 `out\bs-report.json`。
+13. 退出码为 0 时删除 `out\work`（2026-12-21 决定 2；`--keep-work` 时保留）。失败或复核 FAIL 时不删除，供排查。
 
 ## 7. 退出码
 
@@ -158,8 +161,8 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
   - 推荐：是。Obfuscar 是否会把未处理的 DLL 复制到 `OutPath`，未核实，在基准 B 组中核实。若它不复制，2B 的复制步骤是必需的。
 - **N3**：2B 是否复制 1C 的 `RunStep`（子进程、超时、结束进程树）与 `CopyDependencies` 代码，不做共享库。
   - 推荐：是。2B 自包含，不改动 1C。代价是两份代码，需要在 1C 修正时同步。
-- **N4**：不提供 `--keep-work`。
-  - 推荐：是。1C 的该选项是空操作，2B 不复制这一行为。
+- **N4**：（2026-11-20）不提供 `--keep-work`。2026-12-21 被决定 2 取代，见第 4 节与 16.13。
+  - 原推荐（2026-11-20）：是。2026-12-21 起 2B 提供自己的 `--keep-work`（见 16.13），1C 的该选项仍是空操作。
 - **N5**：n3 只作信息，不判失败。
   - 推荐：是。`KeepPublicApi=true` 时公开类型保持名字，若程序的非 Avalonia 类型都是公开的，n3 会误判。
 
@@ -223,9 +226,9 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 - 写 `dist\deploy-manifest.txt`（每个文件的 SHA256）。
 - 不联网，不下载。
 
-## 16. 目录输入（草案，2026-12-21，待确认，未实现）
+## 16. 目录输入（D1–D3 已于 2026-12-21 按推荐确认；v1 已实现）
 
-> 状态：**草案**。按 CLAUDE.md 的工作流，确认之前不写基准、不写代码。第 1–15 节的单文件行为不变。
+> 状态（2026-12-21）：**v1 已实现**（`src/dotnet/module_2b/Program.cs`），按 16.4 的步骤运行。目录基准 `tests/benchmarks/test_module_2b_dir.ps1` 的结果见 16.12：全部 PASS，但 DV 的 UI 测试 NOT RUN（按用户要求未运行）。**D4 已确认并在 1A 中实现**（见 16.9）。单文件路由的输出与之前相同，但不再包含 `Mapping.txt`（见 16.4 第 9 步）。
 
 ### 16.1 为什么要做
 
@@ -247,7 +250,7 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 
 - 目录输入只走 .NET 8 路由：2B 编排 2A 目录模式 → Obfuscar。不调用 1C。
 - 顶层 DLL 的分类沿用 2A 第 14.4 节第 3 步：
-  - 非托管 → 原样复制，列入报告（`native/unmanaged`）。
+  - 非托管（有效的 PE，但没有 CLI 头）→ 原样复制，列入报告（`native/unmanaged`）。损坏或无法解析的文件不属于此类，见 16.9 D4。
   - `.NETCoreApp,Version=v8.x` → 纳入保护。
   - 其它托管框架 → 原样复制，列入报告，记 WARN（决定 D1）。
   - 匹配 `--exclude` → 原样复制，列入报告（`excluded by --exclude`）。
@@ -260,11 +263,11 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 2. **路由（只读）**：在 `%TEMP%\bs_<随机>` 运行 `module_2a.exe <输入目录> <临时>\obf.xml [--exclude …]`。2A 对每个顶层 DLL 运行 1A，并列出纳入与跳过的文件。
 3. 根据第 2 步的退出码决定是否继续（见 16.6）。不继续时不创建 `--out`。
 4. 检查 `--obfuscar`：缺少 → 64；文件不存在 → 66。
-5. 创建 `out\work\in\`，复制整个输入目录（含子目录）。原输入不动（N1）。磁盘占用约为输入目录的两倍。
+5. 创建 `out\work\in\`，复制整个输入目录（含子目录，包括 `*.pdb`：工作副本与输入保持一致，Obfuscar 对 pdb 的处理未单独验证）。原输入不动（N1）。磁盘占用约为输入目录的两倍。
 6. 在副本上对每个纳入的 DLL 运行 1A，写入 `out\work\manifests-in\<name>.json`。这些清单用于复核 n2、n6。
 7. 在副本上运行 `module_2a.exe out\work\in\ out\work\obf.xml [--exclude …]`，`InPath` 指向副本，`OutPath` 为 `out\work\protected`。它的纳入列表必须与第 2 步相同，否则退出码 70。
 8. 运行 `dotnet <GlobalTools.dll> out\work\obf.xml`，日志写到 `out\work\obfuscar.log`。超时、非 0 或无法启动 `dotnet` → 75。超时暂沿用 10 分钟，完整目录的耗时在基准中测量后再定（见 16.10）。
-9. 把 `out\work\protected\*` 复制到 `out\protected\`。再把副本中其余文件按 CopyDependencies 规则复制过去。已存在的文件不覆盖，保护后的 DLL 优先。
+9. 只把纳入的、被保护的 DLL 从 `out\work\protected\` 复制到 `out\protected\`。Obfuscar 写出的 `Mapping.txt`（新旧名称对照表）留在 `out\work\protected\`，不进入输出：它能还原原名，发布它等于公开映射。再把输入目录中其余文件按 CopyDependencies 规则复制过去（不含 `*.pdb`，决定 3），已存在的不覆盖。
 10. 复核（16.5）：对 `out\protected` 中每个纳入的 DLL 运行 1A，写入 `out\work\manifests-out\<name>.json`。
 11. 写 `out\bs-report.json`（16.7），返回退出码。
 
@@ -278,8 +281,8 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 | n4 | 输入目录中每个文件的 SHA256 运行前后相同 | FAIL |
 | n5 | 每个纳入的 DLL 的保护后 SHA256 与输入不同 | FAIL |
 | n6 | 每个纳入的 DLL 的 `targetFramework` 与输入相同 | FAIL |
-| n7（新） | 未纳入的文件（原生库、其它框架、被排除的 DLL、配置、子目录）在 `out\protected` 中与输入逐字节相同 | FAIL |
-| n8（新） | `out\protected` 的文件清单 = 输入目录的文件清单（纳入的 DLL 由保护版替换），没有遗漏 | FAIL |
+| n7（新） | 未纳入的文件（原生库、其它框架、被排除的 DLL、配置、子目录）在 `out\protected` 中与输入逐字节相同（不含 `*.pdb`，决定 3） | FAIL |
+| n8（新） | `out\protected` 的文件清单 = 输入目录的文件清单（纳入的 DLL 由保护版替换），没有遗漏；`out\protected` 中不含 `*.pdb`（决定 3） | FAIL |
 | n9 | 列出未保护的托管 DLL（第 16.3 节的"其它托管框架"） | WARN |
 
 存在 FAIL 时退出码为 3。
@@ -309,7 +312,9 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 - `exitCode`。
 - 与第 3 节相同：只在 `--out` 由本次运行创建时写入。
 
-### 16.8 验收标准（候选，确认后写入基准脚本）
+### 16.8 验收标准（基准 `tests/benchmarks/test_module_2b_dir.ps1` 已写；结果见 16.12）
+
+> 对应关系：criterion 1 → DA、DV；2 → DX；3 → DR；4 → DB（依赖 D4）；5 → DF；6 → `test_module_2b.ps1`；7 → DA；8 → INFO 行。criterion 1 中的 n3 只作信息（16.5），不计入 PASS。
 
 1. 目录输入：`tests/dotnet8_avalonia` 的 Release 发布目录（完整运行目录，不只是主 DLL）→ 退出码 0；n1–n8 全部 PASS；运行结果与未保护版一致（沿用 `run_test.ps1` 的 UI 测试）。
 2. `--exclude` 排除的 DLL 与输入逐字节相同（n7）。
@@ -320,17 +325,18 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 7. `bs-report.json` 是合法 JSON；`included` 与 `skipped` 和输出目录一致。
 8. 记录完整目录的耗时（1A 调用次数、Obfuscar 时长），用于确定超时。
 
-### 16.9 决定（待确认）
+### 16.9 决定（D1–D4 已确认：按推荐，2026-12-21）
 
 - **D1 非 .NET 8 的托管 DLL**（例如 .NETStandard 或 .NET 6 的库）。推荐：原样复制，列入报告，记 WARN，退出码 0（与 2A 的决定 J3 一致）。备选：拒绝（65），直到每一个都用 `--exclude` 明确排除。
 - **D2 1A 失败**（损坏或无法解析的 DLL）。推荐：整次运行失败，退出码 70，不写 `out\protected`。备选：与 2A 一样跳过该 DLL 并继续，退出码 75，产出部分保护的目录。不推荐：这会静默留下未保护的应用 DLL。
 - **D3 单文件输入时，同目录还有其它托管 DLL**。推荐：控制台打印 WARN，写明未保护的数量；其它行为不变。备选：不提示。
+- **D4 1A 对损坏的 DLL 的分类（2026-12-21 实测；已确认并实现）**。事实：1A 对元数据签名被破坏的托管 DLL、头部被破坏的 PE、不是 PE 的 `.dll`，都返回退出码 0，并写 `isManaged: false` 与 `error`。2A 把它们标为 `native/unmanaged` 并跳过，退出码 0（用真实 1A、2A 复现）。1A 自己的 spec 第 128 行规定：dnlib 抛异常时捕获、报告失败原因、非 0 退出（第 27 行把文件损坏列为这类情况）；代码与之不符，原因未查。这影响已完成的 2A 目录模式（J5 的退出码 75 对这类文件不会触发），也影响 D2 的机制。推荐：按 1A spec 第 128 行修正 1A：损坏或解析失败时非 0 退出；无 CLI 头的合法 PE（如 `kernel32.dll`）保持 `isManaged: false`、退出码 0。修正后不需要在 2A 或 2B 新增分类逻辑，D2 的退出码 70 与 2A 的 J5 即按设计生效。备选：在 2A/2B 按 `error` 文本判断（字符串匹配，脆弱，不推荐）。1A 的 spec 第 10 节与基准 D4-1..5 已于 2026-12-21 写好（`src/dotnet/module_1a/spec.md`、`tests/benchmarks/test_module_1a.ps1`），用户于 2026-12-21 确认，1A 已按此修改（见 1A 规格第 10 节）。修改前的基准：D4-1..3 FAIL（退出码 0），D4-4、D4-5 PASS；修改后 D4 组全部 PASS。
 
 ### 16.10 风险与注意
 
 - 目录模式默认保护第三方 .NET 8 库（2A 决定 J2）。这些库的非公开类型会被改名。依赖反射或类型名的库（例如 ReactiveUI、Prism）有运行时风险（2A 第 14.2、14.10 节）。
 - Avalonia 框架 DLL 中有 697 个类型不在 Avalonia 跳过规则之内，会被改名（2A 第 14.5 节，已知限制，规则不改）。收到目标程序后，可以用 `--exclude` 排除 Avalonia 框架 DLL。这是保护范围的决定，本草案不替用户决定。
-- 调试符号（`*.pdb`）原样复制。改名之后，它们与保护后的 DLL 不再对应，堆栈信息会不完整。
+- 调试符号（`*.pdb`）不进入输出（决定 3，2026-12-21）。改名之后它们与保护后的 DLL 不再对应，而且会暴露原始名称和源代码位置。工作副本 `out\work\in\` 中保留 pdb。代价：保护后的堆栈信息没有源代码行号，这是已接受的。
 - 耗时：1A 对每个纳入的 DLL 运行 4 遍（16.4 第 2、6、7、10 步）。Obfuscar 的时长未知。224 个 DLL 的完整目录需要在基准中测量。
 - 只在 Windows 上运行（方案 A）。Linux 包（W5）不在本节范围。
 
@@ -338,4 +344,33 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 
 - 无新依赖：2A 目录模式、Obfuscar 3.0.0-beta.22（已登记）、1A。
 - GitHub 检索：未做。本节只组合本仓库已有的 2A 目录模式和 Obfuscar 的多模块配置，不引入外部工具。
-- 不包括：Linux 打包、`--keep-work`、1C 的修正（见第 14 节）。
+- 不包括：Linux 打包；1C 的 `--keep-work` 空操作修正（见第 14 节）。2B 自己的 `--keep-work` 见 16.13。
+
+### 16.12 结果（2026-12-21）
+
+- 最新运行（2026-12-21，1A 修正、决定 2 与 3 实现之后）：
+  - 目录基准 `test_module_2b_dir.ps1 -ObfuscarDll <GlobalTools.dll>`：退出码 4，只有 DV 的 UI 测试 NOT RUN（按用户要求未运行）。DR 11/11、DA 18/18、DX 4/4、DK 3/3、DB 4/4、DS 3/3、DF 2/2、DV 13/13 PASS。
+  - 单文件基准 `test_module_2b.ps1`：退出码 0。R 19/19、E 13/13、F 10/10 PASS。
+- 修正前的一次运行（历史记录）：目录基准 `test_module_2b_dir.ps1 -ObfuscarDll <GlobalTools.dll> -KeepWork`：退出码 1（4 项 FAIL，1 项 NOT RUN）。
+  - DR 11/11、DA 16/16、DX 4/4、DS 3/3、DF 1/1、DV 10/10 PASS。
+  - DB 0/4 FAIL：两个损坏的 DLL 都返回退出码 0（应为 70）。1A 对它们返回 `isManaged: false` 且退出码 0，2A 按 `native/unmanaged` 跳过，2B 照常完成。这是 16.9 D4 的问题，修正 1A 之前不会 PASS。
+  - DV 的 UI 测试 NOT RUN（`run_test.ps1` 会移动鼠标，需用户同意）。
+  - 耗时（准则 8，仅信息）：DA 6.7 s（2 个 DLL）；DV 56.3 s（1 个 DLL）。
+- 修正前的单文件基准 `test_module_2b.ps1`：R 18/18、E 10/10、F 8/8，退出码 0（准则 6 通过）。
+- 基准新增 SETUP 组（诊断）：每个组开始前检查工具目录与原生库夹具。缺失时记 FAIL、从源复制回去、继续运行。本次所有检查通过。上一次运行中出现的工具文件消失没有复现，原因未找到。
+
+### 16.13 用户决定 2、3（2026-12-21）：`out\work` 与 `*.pdb`
+
+> 本节的“决定 2、3”指 2026-12-21 用户的第 2、3 项决定；第 5–7 行的“决定 1–3”是 2026-11-20 的决定。
+
+- **决定 2：`out\work` 运行后默认删除。** 退出码为 0 时删除（`RouteNetFx`、`RouteNet8`、`ProtectDirectory` 调用 `RemoveWork`）。失败（任何非 0 退出码）和复核 FAIL（3）时不删除，供排查。
+- **`--keep-work`（这是我在决定 2 之外加的选项）。** 决定 2 只说“默认删除”，没有说要不要保留开关。成功后保留 `out\work` 的选项是我加的；用户于 2026-12-21 确认保留。1C 的 `--keep-work` 仍是空操作：1C 自己不删 `work`，由 2B 在 1C 成功后删除。
+- **后果：`Mapping.txt` 也随之删除。** Obfuscar 写出的原名对照表在 `out\work\protected\` 中。需要对照混淆后的名字时（例如分析崩溃信息），加 `--keep-work`。
+- **决定 3：原始 `*.pdb` 不进入输出。** 单文件、目录两条路线，以及 1C 的依赖复制，都跳过 `*.pdb`（1C 见其规格 D7）。工作副本 `out\work\in\` 保留 pdb，与输入一致。
+- **复核：** n7 不比较 pdb；n8 要求 `out\protected` 的文件清单（不含 pdb）与输入一致，并且其中没有 `*.pdb`。
+- **基准（2026-12-21）：** 单文件 E11（成功后 work 删除）、E12（失败保留 work）、E13（输出无 pdb）、F2（成功后 work 删除）、F3（失败保留 work）；目录 DA（n8、无 pdb、work 删除）、DK（`--keep-work`）、DF（失败保留）、DV（发布目录含 pdb，输出无 pdb）；1C 第 15 项（pdb）。
+- **基准改动（需要说明）：**
+  - R5 改为使用真实的 `kernel32.dll` 副本（期望 65）。原来的“MZ + 零”文件在 D4 之后会得到 70，因此它成为 R5b（期望 70，D2）。
+  - 1C 第 6 项的夹具改为原生 PE（期望 65，6a）；新增 6c（损坏的 `.dll` → 70）和 6d（不生成 `protected/`）。
+  - “不存在”类检查（如“`out\work` 已删除”“无 pdb”）只在退出码为 0 时判定。在旧代码上的红色运行中发现：运行提前失败时，这些检查会误判为 PASS。
+- **未做：** DV 的 UI 运行（`run_test.ps1` 会移动鼠标）按用户要求未运行。

@@ -68,7 +68,7 @@ module_1c.exe protect "C:\path\to\YourApp.exe" --out "C:\path\to\output" --confu
 | `<输入>` | 要保护的 .dll 或 .exe（绝对或相对路径） |
 | `--out <目录>` | 输出目录。**必须不存在或为空**，否则拒绝运行（退出码 64）。 |
 | `--confuser <路径>` | `Confuser.CLI.exe` 的路径。它所在目录下必须有 `Confuser.Core.dll`。 |
-| `--keep-work` | 接受但无实际作用：`work\` 目录始终保留。 |
+| `--keep-work` | 接受但无实际作用：`work\` 目录始终保留（只有由 `bs.exe` 调用时，成功后才会删除，见第 14 节）。 |
 
 输入文件**不会被修改**。运行前后会计算输入的 SHA256 并在报告中比较。
 
@@ -81,7 +81,7 @@ module_1c.exe protect "C:\path\to\YourApp.exe" --out "C:\path\to\output" --confu
 │   ├── YourApp.exe.config        ← 输入旁边的 .config（如果存在），含绑定重定向
 │   ├── Avalonia.*.dll 等         ← 输入目录中的依赖（原样复制，未保护）
 │   └── x64\, x86\, ...           ← 依赖的子目录（例如 SkiaSharp 的原生库）
-├── work\                         ← 中间文件（始终保留，便于排查）
+├── work\                         ← 中间文件（1C 单独运行时始终保留，便于排查；经 `bs.exe` 成功运行后删除）
 │   ├── YourApp.exe               ← 输入的副本（原文件不动）
 │   ├── manifest.json             ← 模块 1A 的分析结果
 │   ├── config.crproj             ← 模块 1B 生成的 ConfuserEx2 配置
@@ -209,7 +209,8 @@ module_1b.exe "C:\path\to\manifest.json" "C:\path\to\config.crproj"
 - 依赖 ConfuserEx2 1.6.0。其他版本的规则语法和保护项 ID 未经验证。
 - 排除范围内的代码不受保护，基础规则也去掉了 `ref proxy` 与 `resources`。保护强度因此低于全部开启。
 - 输入目录中的所有依赖都会原样复制到 `protected\`，不做保护。
-- `work\` 目录始终保留，会占用与输入相当的磁盘空间。
+- `work\` 目录（1C 单独运行时）始终保留，会占用与输入相当的磁盘空间；经 `bs.exe` 成功运行后会删除（见第 14 节）。
+- `.pdb` 调试符号文件不进入输出：保护后的程序已不再对应原 pdb，而且 pdb 含有源文件路径和局部变量名。
 - 只在一个 Avalonia 11 示例程序（.NET Framework 4.7，VS 2022 编译）上做过端到端验证。界面能加载并显示；滚动、点击等交互，以及目标程序的真实代码，尚未验证。
 - 进程树终止与超时分支没有自动化测试。
 - 只在 Windows 上测试。
@@ -286,7 +287,7 @@ module_1b.exe "C:\path\to\manifest.json" "C:\path\to\config.crproj"
 
 - 验证对象是我们自己写的测试程序（Avalonia 11.0.10，.NET 8）。包括 10,000 项的列表、数据绑定、按钮点击；另一个测试程序还包含 DataGrid、多标签页、MVVM 绑定和模态对话框。它们**不是**任何真实程序。
 - Windows：两个测试程序的保护版和原始版都通过了全部检查（个别运行中有一次因其他窗口抢走焦点而失败，记录在 `tests/dotnet8_complex/README.md`）。
-- Linux（WSL2 + WSLg）：多标签页测试程序的保护版和原始版都通过了 23 项检查。列表测试程序（2026-12-21）的普通版和保护版都通过了 9/9。WSLg 偶尔丢掉一个滚轮 notch，`ui_test.ps1` 会补发并记录补发轮数；丢失的根因未找到。未在原生 Linux 上测试。详见 `tests/dotnet8_avalonia/README.md`。
+- Linux（WSL2 + WSLg）：多标签页测试程序的保护版和原始版都通过了 23 项检查。列表测试程序（2026-12-21）的普通版和保护版都通过了 9/9。WSLg 偶尔丢掉一个滚轮 notch，`ui_test.ps1` 会补发并记录补发轮数；丢失的根因未找到。排查结果（2026-12-21）：两组（WSLg 与 xdotool）的第一轮都丢了 1–2 个，之后各轮都是 5/5；用 xdotool 注入时，X 服务器本身只收到 4 个，丢失发生在应用之前；用 WSLg 注入时，X 收到 4 个、应用记录 3 个，应用这一侧是否丢失未证实。未在原生 Linux 上测试。详见 `tests/dotnet8_avalonia/README.md`。
 - Obfuscar 3.0 仍是 beta，版本之间可能有变化。
 - 保护项很少，程序仍然可以被反编译。
 - `bs.exe` 会做复核（n1–n6，规格见 `src/dotnet/module_2b/spec.md`），但复核不能代替运行验证。保护后仍需要自己运行、验证。
@@ -316,7 +317,7 @@ bs.exe protect "C:\path\to\YourApp.exe" --out "C:\path\to\output" --confuser "C:
 
 - `<输出目录>\protected\`：保护后的文件。
 - `<输出目录>\bs-report.json`：运行报告。
-- `<输出目录>\work\`：中间文件（清单、配置、Obfuscar 日志）。
+- `<输出目录>\work\`：中间文件（清单、配置、Obfuscar 日志、`Mapping.txt` 原名对照表）。运行成功后删除；失败或复核 FAIL 时保留，便于排查；加 `--keep-work` 时始终保留。删除后 `Mapping.txt` 也随之消失，需要对照混淆后的名字时请加 `--keep-work`。
 
 输出目录必须为空，且不能与输入重叠，否则退出码 64。
 
@@ -330,11 +331,11 @@ bs.exe protect "C:\path\to\YourApp.exe" --out "C:\path\to\output" --confuser "C:
 | 64 | 用法错误，输出目录非空或与输入重叠，或缺少所需参数 |
 | 65 | 非托管，或框架不受支持 |
 | 66 | 文件缺失 |
-| 70 | 内部步骤失败 |
+| 70 | 内部步骤失败（包括 1A 无法分析输入，例如文件损坏） |
 | 73 | 无法写入 |
 | 75 | 外部工具失败（ConfuserEx2 或 Obfuscar 无法运行、超时，或返回非 0） |
 
-**已验证**（2026-12-21，测试程序）：`analyze` 返回 0；无参数、缺 `--out`、.NET 8 缺 `--obfuscar` 都返回 64；对一个 .NET 8 测试程序执行 `protect` 返回 0，并生成上述三项输出。.NET Framework 路线的完整运行由 2B 基准（F2）覆盖，本次未重新运行。
+**已验证**（2026-12-21，测试程序）：`analyze` 返回 0；无参数、缺 `--out`、.NET 8 缺 `--obfuscar` 都返回 64；对一个 .NET 8 测试程序执行 `protect` 返回 0，并生成 `protected\` 与 `bs-report.json`，`work\` 按默认删除。.NET Framework 路线由 2B 基准 F2 覆盖。2026-12-21 的基准全部通过：单文件 R/E/F 共 42 项，目录模式共 58 项（DV 的 UI 运行未执行）。
 
 注意：`bs.exe` 目前不调用 3A 和 4A。
 

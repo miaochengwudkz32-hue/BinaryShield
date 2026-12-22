@@ -1,6 +1,6 @@
 # Module 1C — CLI 包装 · 规格文档
 
-> 状态:**STEP 1 已确认**（D1–D6 按推荐方案确认，其中 D4 的实现方式见第 9 节）。STEP 2 测试脚本已写，待确认后进入 STEP 4。
+> 状态:**已完成**（2026-12-21）。D1–D7 已确认（D7 见第 9 节）。基准 `tests/benchmarks/test_module_1c.ps1` 全部 PASS（2026-12-21 最新运行）。
 > 背景见 `the progress log`（2026-11-01 运行验证中止；静态验证作为当前阶段依据）。
 
 ## 1. 目标
@@ -38,7 +38,7 @@ module_1c protect <输入.dll|exe> --out <输出目录> --confuser <Confuser.CLI
 
 ## 4. 流程
 
-1. **检查输入**：文件存在；经 Module 1A 判断为托管程序，否则退出 65。
+1. **检查输入**：文件存在；经 Module 1A 判断。原生 PE（`isManaged: false`）退出 65；损坏文件由步骤 2 以 70 退出（见 1A 规格第 10 节）。
 2. **Module 1A**：分析输入，写 `work/manifest.json`。非零退出则中止（退出码 70）。
 3. **Module 1B**：读取清单，写 `work/config.crproj`（`outputDir="protected"`，`baseDir="."`）。非零退出则中止（退出码 70）。
 4. **ConfuserEx2**：把输入及同目录依赖复制到 `work/`，在 `work/` 下执行 `Confuser.CLI.exe -n config.crproj`。返回非零则中止（退出码 70）。
@@ -135,14 +135,16 @@ module_1c protect <输入.dll|exe> --out <输出目录> --confuser <Confuser.CLI
 
 **D6. 复核项 e 的严重程度 — 已确认：WARN，不计入失败，在报告中醒目列出。**
 
+**D7. 调试符号（`*.pdb`）不进入输出 — 已确认（2026-12-21，2B 决定 3）。** 输入目录和 ConfuserEx2 输出目录中的 `*.pdb` 都不复制到 `protected/`（依赖子目录中的也不复制）。基准第 15 项检查。
+
 ## 10. 验收标准（由 `tests/benchmarks/test_module_1c.ps1` 实现）
 
 1. 一条命令成功运行后，`protected/` 中有保护后的程序，`report.json` 存在且为合法 JSON。
 2. 运行前后输入文件的 SHA256 相同，且 `report.json` 中 `input.unchanged` 为 true。
 3. 三步（1A、1B、ConfuserEx2）的退出码均记录为 0。
 4. 复核 a、b、c、d、f 全部 PASS；e 为 PASS 或 WARN。
-5. 保留 `work\manifest.json` 与 `work\config.crproj`。
-6. 输入不是托管程序时退出 65，且不生成 `protected/`。
+5. 保留 `work\manifest.json` 与 `work\config.crproj`（1C 单独运行时。经 `bs.exe` 运行成功后由 2B 删除 `out\work`，见 2B 规格 16.13）。
+6. 输入是原生 PE 时退出 65；输入损坏时退出 70；两者都不生成 `protected/`。
 7. 输出目录已存在且非空时退出 64。
 8. 输入与输出目录重叠时退出 64。
 9. `--confuser` 指向不存在的文件时退出 2。
@@ -151,6 +153,7 @@ module_1c protect <输入.dll|exe> --out <输出目录> --confuser <Confuser.CLI
 12. `Confuser.CLI.exe` 被替换而 `Confuser.Core.dll` 正确时退出 2（D4）。
 13. 输入旁边有 `<目标>.config` 时，`protected/<目标>.config` 存在。
 14. 依赖子目录（如 `x64\libnative.dll`）被复制到 `protected/` 下对应子目录。
+15. 输入旁边有 `.pdb` 时，`protected/` 中不含 `.pdb`（D7，2026-12-21）。
 
 ## 11. 不做的事
 

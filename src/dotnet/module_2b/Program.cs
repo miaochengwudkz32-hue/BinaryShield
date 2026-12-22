@@ -2,12 +2,14 @@
 //
 // 用法:
 //   bs analyze <输入.dll|exe> [输出.json]
-//   bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>]
+//   bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--keep-work]
+//   bs protect <输入目录> --out <输出目录> [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--exclude <glob>]... [--keep-work]
 //
-// 路由: 先用 1A 读取 targetFramework。
+// 路由: 先用 1A 读取 targetFramework（单文件输入）。
 //   .NETFramework,Version=v4.*  -> 1C（ConfuserEx2）原样调用
 //   .NETCoreApp,Version=v8.*    -> 1A -> 2A -> Obfuscar 3 -> 复核（本模块编排）
 //   其他                        -> 拒绝（65）
+// 目录输入（spec 16）只走 .NET 8 路由：2A 目录模式决定纳入与跳过，2B 编排 Obfuscar 并复核。
 // 退出码: 0 成功 | 2 ConfuserEx2 版本不符（1C 透传）| 3 复核有 FAIL
 //         | 64 用法错误 / 输出目录非空或与输入重叠 / 缺少路由所需参数
 //         | 65 非托管或框架不受支持 | 66 文件缺失 | 70 内部步骤失败 | 73 无法写入
@@ -22,6 +24,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -39,7 +42,7 @@ namespace BinaryShield.Module2B
         private const string Usage =
             "用法:\n" +
             "  bs analyze <输入.dll|exe> [输出.json]\n" +
-            "  bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>]";
+            "  bs protect <输入.dll|exe|目录> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--exclude <glob>]... [--keep-work]";
 
         private const int ToolTimeoutMs = 10 * 60 * 1000;   // 与 1C 的单步超时相同
         private const int DrainTimeoutMs = 5000;            // 进程结束后等待异步输出的上限
@@ -110,6 +113,8 @@ namespace BinaryShield.Module2B
             string inputPath = Path.GetFullPath(args[1]);
 
             string outArg = null, confuserArg = null, obfArg = null, binArg = null;
+            bool keepWork = false;
+            List<string> excludes = new List<string>();
             for (int i = 2; i < args.Length; i++)
             {
                 string a = args[i];
@@ -117,11 +122,19 @@ namespace BinaryShield.Module2B
                 else if (a == "--confuser") confuserArg = NextValue(args, ref i, a);
                 else if (a == "--obfuscar") obfArg = NextValue(args, ref i, a);
                 else if (a == "--bin-dir") binArg = NextValue(args, ref i, a);
+                else if (a == "--exclude") excludes.Add(NextValue(args, ref i, a));
+                else if (a == "--keep-work") keepWork = true;   // 决定 2：成功时保留 out\work（默认删除）
                 else throw new Fail(64, "未知参数: " + a + "\n" + Usage);
             }
             if (outArg == null) throw new Fail(64, "缺少 --out\n" + Usage);
 
-            if (!File.Exists(inputPath)) throw new Fail(66, "找不到输入文件: " + inputPath);
+            if (Directory.Exists(inputPath))
+            {
+                if (confuserArg != null) throw new Fail(64, "目录输入只走 .NET 8 路由，不接受 --confuser。");
+                return ProtectDirectory(inputPath, outArg, binArg, obfArg, excludes, keepWork);
+            }
+            if (!File.Exists(inputPath)) throw new Fail(66, "找不到输入: " + inputPath);
+            if (excludes.Count > 0) throw new Fail(64, "--exclude 只用于目录输入。");
 
             string outPath = Path.GetFullPath(outArg);
             string binDir = binArg != null ? Path.GetFullPath(binArg) : ExeDir();
@@ -154,12 +167,13 @@ namespace BinaryShield.Module2B
                 string tfm = GetString(inObj, "targetFramework");
                 if (tfm == null) throw new Fail(65, "1A 清单缺少 targetFramework，无法判断框架。");
 
-                if (tfm.StartsWith(NetFxPrefix, StringComparison.Ordinal))
-                    return RouteNetFx(inputPath, outPath, binDir, confuserArg);
-                if (tfm.StartsWith(Net8Prefix, StringComparison.Ordinal))
-                    return RouteNet8(inputPath, outPath, binDir, obfArg);
+                bool netFx = tfm.StartsWith(NetFxPrefix, StringComparison.Ordinal);
+                bool net8 = tfm.StartsWith(Net8Prefix, StringComparison.Ordinal);
+                if (!netFx && !net8) throw new Fail(65, "目标框架不受支持: " + tfm + "（仅支持 .NET Framework 4.x 与 .NET 8）");
 
-                throw new Fail(65, "目标框架不受支持: " + tfm + "（仅支持 .NET Framework 4.x 与 .NET 8）");
+                WarnOtherManagedDlls(inputPath, binDir, tmp);   // D3：同目录的其它托管 DLL 不会被保护
+                if (netFx) return RouteNetFx(inputPath, outPath, binDir, confuserArg, keepWork);
+                return RouteNet8(inputPath, outPath, binDir, obfArg, keepWork);
             }
             finally
             {
@@ -167,9 +181,32 @@ namespace BinaryShield.Module2B
             }
         }
 
+        // D3（spec 16.9）：单文件输入时，同目录的其它顶层 DLL 不会被保护。其中的托管程序数量写入 WARN。
+        // 每个其它 DLL 运行一次 1A；结果只用于提示，不影响退出码。
+        private static void WarnOtherManagedDlls(string inputPath, string binDir, string tmp)
+        {
+            string inputDir = Path.GetDirectoryName(inputPath);
+            string targetName = Path.GetFileName(inputPath);
+            List<string> managed = new List<string>();
+            int n = 0;
+            foreach (string f in Directory.GetFiles(inputDir, "*.dll"))
+            {
+                string name = Path.GetFileName(f);
+                if (string.Equals(name, targetName, StringComparison.OrdinalIgnoreCase)) continue;
+                n++;
+                string json = Path.Combine(tmp, "other_" + n + ".json");
+                string output;
+                int c = RunTool(Path.Combine(binDir, "module_1a.exe"), Quote(f) + " " + Quote(json), tmp, true, out output);
+                IDictionary d = c == 0 ? TryReadJsonDict(json) : null;
+                if (IsTrue(Get(AsDict(Get(d, "input")), "isManaged"))) managed.Add(name);
+            }
+            if (managed.Count > 0)
+                Console.Error.WriteLine("WARN: 同一目录还有 " + managed.Count + " 个托管 DLL 不会被保护（本次只处理 " + targetName + "）: " + string.Join(", ", managed));
+        }
+
         // --- .NET Framework 路由：原样调用 1C ---
 
-        private static int RouteNetFx(string inputPath, string outPath, string binDir, string confuserArg)
+        private static int RouteNetFx(string inputPath, string outPath, string binDir, string confuserArg, bool keepWork)
         {
             if (confuserArg == null) throw new Fail(64, ".NET Framework 路由需要 --confuser。");
             string confuser = Path.GetFullPath(confuserArg);
@@ -198,7 +235,7 @@ namespace BinaryShield.Module2B
                 WriteReport(outPath, "netfx", steps, checks, code);
             }
 
-            if (code == 0) return 0;
+            if (code == 0) { RemoveWork(outPath, keepWork); return 0; }   // 决定 2：成功后删除 out\work
             if (code == 3) throw new Fail(3, "复核有 FAIL，详见 " + Path.Combine(outPath, "bs-report.json"));
             if (code == 75) throw new Fail(75, "ConfuserEx2 步骤失败，详见 " + rep1cPath);
             throw new Fail(code, "1C 返回退出码 " + c1c + "（上面是 1C 的输出）。");
@@ -225,7 +262,7 @@ namespace BinaryShield.Module2B
 
         // --- .NET 8 路由：2B 编排 1A -> 2A -> Obfuscar -> 复核 ---
 
-        private static int RouteNet8(string inputPath, string outPath, string binDir, string obfArg)
+        private static int RouteNet8(string inputPath, string outPath, string binDir, string obfArg, bool keepWork)
         {
             if (obfArg == null) throw new Fail(64, ".NET 8 路由需要 --obfuscar。");
             string obf = Path.GetFullPath(obfArg);
@@ -246,6 +283,7 @@ namespace BinaryShield.Module2B
 
             WriteReport(outPath, "net8", steps, checks, code);
             if (code == 3) throw new Fail(3, "复核有 FAIL，详见 " + Path.Combine(outPath, "bs-report.json"));
+            RemoveWork(outPath, keepWork);   // 决定 2：成功后删除 out\work（--keep-work 时保留）
             return 0;
         }
 
@@ -307,9 +345,9 @@ namespace BinaryShield.Module2B
             try
             {
                 Directory.CreateDirectory(protDir);
-                foreach (string f in Directory.GetFiles(workProt))
-                    File.Copy(f, Path.Combine(protDir, Path.GetFileName(f)), true);
-                CopyDependencies(inputDir, protDir, targetName);
+                // 只复制被保护的程序。Obfuscar 还会写 Mapping.txt（原名与新名的对照表）；它留在 work\ 中，不进入 out\protected。
+                File.Copy(Path.Combine(workProt, targetName), protTarget, true);
+                CopyDependencies(inputDir, protDir, targetName, true);   // 决定 3：不复制 *.pdb
             }
             catch (IOException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
             catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
@@ -391,6 +429,408 @@ namespace BinaryShield.Module2B
             return fails > 0 ? 3 : 0;
         }
 
+        // --- 目录输入（spec 16）：只走 .NET 8 路由。纳入与跳过由 2A 目录模式决定；2B 编排 Obfuscar 并复核 ---
+
+        private static readonly string[] DirRequiredTools = { "module_1a.exe", "module_2a.exe", "dnlib.dll" };
+
+        // 2A 目录模式标准输出中的标题行，例如 "纳入 (2):" 或 "跳过 (3):"。只用 ASCII 的括号与数字，不依赖中文编码。
+        private static readonly Regex ListHeader = new Regex(@"^\S.*\((\d+)\):\s*$");
+
+        // 2A 目录模式的结果：纳入的文件名，以及跳过的（文件名，原因）。
+        private sealed class DirListing
+        {
+            public readonly List<string> Included = new List<string>();
+            public readonly List<KeyValuePair<string, string>> Skipped = new List<KeyValuePair<string, string>>();
+        }
+
+        private static int ProtectDirectory(string inputDir, string outArg, string binArg, string obfArg, List<string> excludes, bool keepWork)
+        {
+            inputDir = inputDir.TrimEnd('\\');   // 末尾的 \ 作为命令行参数时会转义结尾的引号，所以去掉
+            string outPath = Path.GetFullPath(outArg);
+            string binDir = binArg != null ? Path.GetFullPath(binArg) : ExeDir();
+            bool outExisted = Directory.Exists(outPath);
+
+            if (PathsOverlap(outPath, inputDir)) throw new Fail(64, "输出目录与输入目录相同或互相包含，拒绝执行。");
+            if (File.Exists(outPath) || (outExisted && Directory.GetFileSystemEntries(outPath).Length > 0))
+                throw new Fail(64, "输出目录已存在且非空，拒绝覆盖: " + outPath);
+            if (obfArg == null) throw new Fail(64, "目录输入需要 --obfuscar（目录输入只走 .NET 8 路由）。\n" + Usage);
+            string obf = Path.GetFullPath(obfArg);
+            if (!File.Exists(obf)) throw new Fail(66, "找不到 Obfuscar: " + obf);
+            CheckFiles(binDir, DirRequiredTools);
+            if (Directory.GetFiles(inputDir, "*.dll").Length == 0)
+                throw new Fail(65, "输入目录顶层没有 *.dll: " + inputDir);
+
+            Dictionary<string, object> steps = new Dictionary<string, object>(StringComparer.Ordinal);
+            List<object> checks = new List<object>();
+            Dictionary<string, object> extra = new Dictionary<string, object>(StringComparer.Ordinal);
+            extra["mode"] = "directory";
+
+            int code;
+            try
+            {
+                code = DirectorySteps(inputDir, outPath, binDir, obf, excludes, steps, checks, extra);
+            }
+            catch (Fail f)
+            {
+                // 只有本次运行创建了 --out，才写报告（同第 3 节）。
+                if (!outExisted && Directory.Exists(outPath)) WriteReport(outPath, "net8", extra, steps, checks, f.Code);
+                throw;
+            }
+
+            WriteReport(outPath, "net8", extra, steps, checks, code);
+            if (code == 3) throw new Fail(3, "复核有 FAIL，详见 " + Path.Combine(outPath, "bs-report.json"));
+            RemoveWork(outPath, keepWork);   // 决定 2：成功后删除 out\work（--keep-work 时保留）
+            Console.WriteLine("完成: " + Path.Combine(outPath, "protected"));
+            return 0;
+        }
+
+        // 16.4 的第 2–11 步。返回 0 或 3（复核有 FAIL）；其它失败以 Fail 抛出。
+        private static int DirectorySteps(string inputDir, string outPath, string binDir, string obf, List<string> excludes,
+            Dictionary<string, object> steps, List<object> checks, Dictionary<string, object> extra)
+        {
+            string module1a = Path.Combine(binDir, "module_1a.exe");
+            string module2a = Path.Combine(binDir, "module_2a.exe");
+            string exArgs = ExcludeArgs(excludes);
+            Dictionary<string, string> inSha0 = HashTree(inputDir);   // n4 的基准：运行前的输入
+
+            // 第 2–3 步：只读路由（16.4、16.6）。不继续时不创建 --out。
+            DirListing lst = RouteDirectory(inputDir, module2a, exArgs);
+
+            List<object> skipped = new List<object>();
+            List<string> unprotManaged = new List<string>();
+            foreach (KeyValuePair<string, string> s in lst.Skipped)
+            {
+                Dictionary<string, object> item = new Dictionary<string, object>(StringComparer.Ordinal);
+                item["file"] = s.Key;
+                item["reason"] = s.Value;
+                skipped.Add(item);
+                if (s.Value.StartsWith("not .NET 8", StringComparison.Ordinal)) unprotManaged.Add(s.Key);
+            }
+            extra["included"] = lst.Included;
+            extra["skipped"] = skipped;
+
+            Console.WriteLine("纳入保护 (" + lst.Included.Count + "): " + string.Join(", ", lst.Included));
+            foreach (KeyValuePair<string, string> s in lst.Skipped) Console.WriteLine("未纳入 " + s.Key + ": " + s.Value);
+            if (unprotManaged.Count > 0)
+                Console.Error.WriteLine("WARN: 以下托管 DLL 不是 .NET 8，未被保护，已原样复制: " + string.Join(", ", unprotManaged));
+
+            // 第 5 步：工作副本（整个输入目录，含子目录）。原输入不动（N1）。
+            string workDir = Path.Combine(outPath, "work");
+            string inDir = Path.Combine(workDir, "in");
+            string protWork = Path.Combine(workDir, "protected");
+            string protDir = Path.Combine(outPath, "protected");
+            string cfg = Path.Combine(workDir, "obf.xml");
+            string manIn = Path.Combine(workDir, "manifests-in");
+            string manOut = Path.Combine(workDir, "manifests-out");
+            try
+            {
+                Directory.CreateDirectory(inDir);                  // 同时创建 outPath 与 work
+                CopyDependencies(inputDir, inDir, null, false);   // 工作副本保留 *.pdb（与输入一致）
+                Directory.CreateDirectory(manIn);
+                Directory.CreateDirectory(manOut);
+            }
+            catch (IOException ex) { throw new Fail(73, "无法准备工作副本: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法准备工作副本: " + ex.Message); }
+
+            // 第 6 步：在副本上对纳入的 DLL 运行 1A（供 n2、n6 比较）。
+            Dictionary<string, IDictionary> inMan = new Dictionary<string, IDictionary>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in lst.Included)
+            {
+                string json = Path.Combine(manIn, name + ".json");
+                string out6;
+                int c6 = RunTool(module1a, Quote(Path.Combine(inDir, name)) + " " + Quote(json), workDir, true, out out6);
+                if (c6 != 0) throw new Fail(70, "1A 分析工作副本中的 " + name + " 失败（退出码 " + c6 + "）:\n" + Tail(out6));
+                inMan[name] = ReadJsonDict(json);
+            }
+
+            // 第 7 步：2A 在副本上生成 obf.xml（OutPath 为 work\protected）。纳入列表必须与第 2 步相同。
+            string out7;
+            int c7 = RunTool(module2a, Quote(inDir) + " " + Quote(cfg) + exArgs, workDir, true, out out7);
+            steps["module_2a"] = c7;
+            if (c7 != 0) throw new Fail(70, "2A（工作副本）失败（退出码 " + c7 + "）:\n" + Tail(out7));
+            if (!SameNames(lst.Included, ParseDirListing(out7).Included))
+                throw new Fail(70, "第 2 步与第 7 步的纳入列表不一致，拒绝继续。");
+
+            // 第 8 步：Obfuscar（外部工具；超时、非 0 或无法启动 → 75）。
+            string obfLog = Path.Combine(workDir, "obfuscar.log");
+            string out8;
+            int c8 = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out out8);
+            steps["obfuscar"] = c8;
+            WriteText(obfLog, out8);
+            if (c8 != 0) throw new Fail(75, "Obfuscar 失败（退出码 " + c8 + "），日志: " + obfLog);
+            foreach (string name in lst.Included)
+            {
+                if (!File.Exists(Path.Combine(protWork, name)))
+                    throw new Fail(75, "Obfuscar 返回 0，但没有生成 protected\\" + name);
+            }
+
+            // 第 9 步：保护后的 DLL 优先；其余文件按 CopyDependencies 规则复制（已存在的不覆盖）。
+            try
+            {
+                Directory.CreateDirectory(protDir);
+                // 只复制被保护的 DLL。Mapping.txt（Obfuscar 的对照表）留在 work\ 中，不进入 out\protected。
+                foreach (string name in lst.Included)
+                    File.Copy(Path.Combine(protWork, name), Path.Combine(protDir, name), true);
+                CopyDependencies(inputDir, protDir, null, true);   // 决定 3：不复制 *.pdb
+            }
+            catch (IOException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
+
+            // 第 10 步：复核（16.5）。对 out\protected 中纳入的 DLL 运行 1A。
+            Dictionary<string, IDictionary> outMan = new Dictionary<string, IDictionary>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in lst.Included)
+            {
+                string json = Path.Combine(manOut, name + ".json");
+                string out10;
+                int c10 = RunTool(module1a, Quote(Path.Combine(protDir, name)) + " " + Quote(json), workDir, true, out out10);
+                outMan[name] = c10 == 0 ? TryReadJsonDict(json) : null;
+            }
+            Dictionary<string, string> protSha = HashTree(protDir);
+            Dictionary<string, string> inSha1 = HashTree(inputDir);
+            HashSet<string> incSet = new HashSet<string>(lst.Included, StringComparer.OrdinalIgnoreCase);
+            List<string> bad;
+
+            // n1：纳入的 DLL 存在，且为托管程序
+            bad = new List<string>();
+            foreach (string name in lst.Included)
+            {
+                IDictionary o = outMan[name];
+                bool ok = File.Exists(Path.Combine(protDir, name)) && o != null && IsTrue(Get(AsDict(Get(o, "input")), "isManaged"));
+                if (!ok) bad.Add(name);
+            }
+            AddCheck(checks, "n1", bad.Count == 0 ? "PASS" : "FAIL",
+                bad.Count == 0 ? "每个纳入的 DLL 在 out\\protected 中存在，且为托管程序" : "不存在或不是托管程序: " + string.Join(", ", bad));
+
+            // n2：每个纳入的 DLL，skip == true 的类型名与输入一致
+            bad = new List<string>();
+            foreach (string name in lst.Included)
+            {
+                IDictionary o = outMan[name];
+                if (o == null) { bad.Add(name); continue; }
+                string a = string.Join("\n", SkipNames(CollectTypes(inMan[name]), true));
+                string b = string.Join("\n", SkipNames(CollectTypes(o), true));
+                if (a != b) bad.Add(name);
+            }
+            AddCheck(checks, "n2", bad.Count == 0 ? "PASS" : "FAIL",
+                bad.Count == 0 ? "每个纳入的 DLL 的 Avalonia 相关类型名称与输入一致" : "名称不一致或无法分析: " + string.Join(", ", bad));
+
+            // n3：每个纳入的 DLL 至少一个非 Avalonia 类型被改名。只作信息（同单文件的 N5）。
+            int renamedTotal = 0, plainTotal = 0;
+            List<string> noRename = new List<string>();
+            foreach (string name in lst.Included)
+            {
+                List<string> plain = SkipNames(CollectTypes(inMan[name]), false);
+                IDictionary o = outMan[name];
+                if (plain.Count == 0 || o == null) { noRename.Add(name); continue; }
+                HashSet<string> outAll = new HashSet<string>(AllNames(CollectTypes(o)), StringComparer.Ordinal);
+                int renamed = 0;
+                foreach (string t in plain) if (!outAll.Contains(t)) renamed++;
+                renamedTotal += renamed;
+                plainTotal += plain.Count;
+                if (renamed == 0) noRename.Add(name);
+            }
+            if (noRename.Count == 0)
+                AddCheck(checks, "n3", "PASS", "改名 " + renamedTotal + " / " + plainTotal + " 个非 Avalonia 类型（每个 DLL 至少一个）");
+            else
+                AddCheck(checks, "n3", "WARN", "没有改名的非 Avalonia 类型（只作信息）: " + string.Join(", ", noRename));
+
+            // n4：输入目录中每个文件的 SHA256 运行前后相同
+            bool n4 = SameMap(inSha0, inSha1);
+            AddCheck(checks, "n4", n4 ? "PASS" : "FAIL", "输入目录中每个文件的 SHA256 运行前后" + (n4 ? "相同" : "不同"));
+
+            // n5：纳入的 DLL 的保护后 SHA256 与输入不同
+            bad = new List<string>();
+            foreach (string name in lst.Included)
+            {
+                string pIn, pOut;
+                bool differs = inSha0.TryGetValue(name, out pIn) && protSha.TryGetValue(name, out pOut) && pIn != pOut;
+                if (!differs) bad.Add(name);
+            }
+            AddCheck(checks, "n5", bad.Count == 0 ? "PASS" : "FAIL",
+                bad.Count == 0 ? "每个纳入的 DLL 的保护后 SHA256 与输入不同" : "与输入相同或不存在: " + string.Join(", ", bad));
+
+            // n6：纳入的 DLL 的 targetFramework 未改变
+            bad = new List<string>();
+            foreach (string name in lst.Included)
+            {
+                IDictionary o = outMan[name];
+                string tIn = GetString(AsDict(Get(inMan[name], "input")), "targetFramework");
+                string tOut = o == null ? null : GetString(AsDict(Get(o, "input")), "targetFramework");
+                if (tIn == null || tOut == null || tIn != tOut) bad.Add(name);
+            }
+            AddCheck(checks, "n6", bad.Count == 0 ? "PASS" : "FAIL",
+                bad.Count == 0 ? "每个纳入的 DLL 的 targetFramework 保持不变" : "与输入不一致或无法读取: " + string.Join(", ", bad));
+
+            // n7：未纳入的文件（原生库、其它框架、被排除的 DLL、配置、子目录）在 out\protected 中与输入逐字节相同。
+            // *.pdb 不进入输出（决定 3），不参与比较。
+            bad = new List<string>();
+            foreach (KeyValuePair<string, string> kv in inSha1)
+            {
+                if (incSet.Contains(kv.Key)) continue;
+                if (IsPdb(kv.Key)) continue;
+                string pSha;
+                if (!protSha.TryGetValue(kv.Key, out pSha)) bad.Add("缺少 " + kv.Key);
+                else if (pSha != kv.Value) bad.Add("已改变 " + kv.Key);
+            }
+            AddCheck(checks, "n7", bad.Count == 0 ? "PASS" : "FAIL",
+                bad.Count == 0 ? "未纳入的文件在 out\\protected 中与输入逐字节相同" : "不同: " + string.Join("; ", bad));
+
+            // n8：out\protected 的文件清单与输入目录相同（纳入的 DLL 由保护版替换），不含 *.pdb；
+            // out\protected 中不得有 *.pdb（决定 3）。
+            int inNoPdb = 0;
+            bool n8 = true;
+            foreach (string k in inSha1.Keys)
+            {
+                if (IsPdb(k)) continue;
+                inNoPdb++;
+                if (!protSha.ContainsKey(k)) n8 = false;
+            }
+            foreach (string k in protSha.Keys)
+            {
+                if (IsPdb(k)) n8 = false;
+            }
+            if (protSha.Count != inNoPdb) n8 = false;
+            AddCheck(checks, "n8", n8 ? "PASS" : "FAIL", n8 ? "out\\protected 的文件清单与输入相同（不含 .pdb）" : "文件清单与输入不同，或 out\\protected 含 .pdb");
+
+            // n9：列出未保护的托管 DLL（非 .NET 8，原样复制）
+            AddCheck(checks, "n9", unprotManaged.Count == 0 ? "PASS" : "WARN",
+                unprotManaged.Count == 0 ? "没有未保护的托管 DLL" : "未保护的托管 DLL（非 .NET 8，原样复制）: " + string.Join(", ", unprotManaged));
+
+            int fails = 0;
+            foreach (object c in checks)
+            {
+                if (GetString((IDictionary)c, "status") == "FAIL") fails++;
+            }
+            return fails > 0 ? 3 : 0;
+        }
+
+        // 第 2 步（16.4）：只读路由。2A 的输出写到临时目录，不写 --out。
+        private static DirListing RouteDirectory(string inputDir, string module2a, string exArgs)
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "bs_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                string output;
+                int c = RunTool(module2a, Quote(inputDir) + " " + Quote(Path.Combine(tmp, "obf.xml")) + exArgs, tmp, true, out output);
+                if (c == 65) throw new Fail(65, "没有任何 .NET 8 DLL 可以保护（2A 退出码 65）:\n" + Tail(output));
+                if (c == 64 || c == 66 || c == 73) throw new Fail(c, "2A 失败:\n" + Tail(output));
+                if (c == 75)
+                {
+                    // 目录模式下 2A 的 75 表示"某个 DLL 的 1A 失败"（16.6，决定 D2），必须映射为 70。
+                    throw new Fail(70, "有 DLL 的 1A 分析失败，整次运行失败，未写入输出（决定 D2）: "
+                        + FailedNames(ParseDirListing(output)) + "\n" + Tail(output));
+                }
+                if (c != 0) throw new Fail(70, "2A 失败（退出码 " + c + "）:\n" + Tail(output));
+
+                DirListing lst = ParseDirListing(output);
+                if (lst.Included.Count == 0) throw new Fail(65, "没有任何 .NET 8 DLL 被纳入。");
+                PrintWarningLines(output);
+                return lst;
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch (Exception) { }
+            }
+        }
+
+        // 解析 2A 目录模式的标准输出：第一个标题 "纳入 (N):" 后是 "  文件名"；第二个标题 "跳过 (M):" 后是 "  文件名: 原因"。
+        // 标题计数或条目数与 N、M 不符，视为输出无效（70）。
+        private static DirListing ParseDirListing(string output)
+        {
+            DirListing d = new DirListing();
+            int headers = 0, wantIn = -1, wantSkip = -1;
+            string section = null;
+            foreach (string raw in output.Split('\n'))
+            {
+                string line = raw.TrimEnd('\r');
+                Match m = ListHeader.Match(line);
+                if (m.Success)
+                {
+                    headers++;
+                    int n = int.Parse(m.Groups[1].Value);
+                    if (headers == 1) { section = "in"; wantIn = n; }
+                    else if (headers == 2) { section = "skip"; wantSkip = n; }
+                    else section = null;
+                    continue;
+                }
+                if (!line.StartsWith("  ", StringComparison.Ordinal)) { section = null; continue; }
+                if (section == null) continue;
+                string item = line.Substring(2);
+                if (section == "in") { d.Included.Add(item); continue; }
+                int colon = item.IndexOf(": ", StringComparison.Ordinal);
+                if (colon < 0) throw new Fail(70, "无法解析 2A 的跳过列表: " + line);
+                d.Skipped.Add(new KeyValuePair<string, string>(item.Substring(0, colon), item.Substring(colon + 2)));
+            }
+            if (headers != 2 || wantIn != d.Included.Count || wantSkip != d.Skipped.Count)
+                throw new Fail(70, "无法解析 2A 的输出（纳入或跳过的数量与列表不一致）:\n" + Tail(output));
+            return d;
+        }
+
+        private static string FailedNames(DirListing d)
+        {
+            List<string> names = new List<string>();
+            foreach (KeyValuePair<string, string> s in d.Skipped)
+            {
+                if (s.Value.StartsWith("module_1a", StringComparison.Ordinal)) names.Add(s.Key);
+            }
+            return string.Join(", ", names);
+        }
+
+        // 2A 的 WARNING（写到 stderr）原样转给用户。
+        private static void PrintWarningLines(string output)
+        {
+            foreach (string raw in output.Split('\n'))
+            {
+                string line = raw.TrimEnd('\r');
+                if (line.StartsWith("WARNING", StringComparison.Ordinal)) Console.Error.WriteLine(line);
+            }
+        }
+
+        private static string ExcludeArgs(List<string> excludes)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (string e in excludes) sb.Append(" --exclude ").Append(Quote(e));
+            return sb.ToString();
+        }
+
+        // 目录中所有文件的 SHA256（键为相对路径，不区分大小写）。
+        private static Dictionary<string, string> HashTree(string root)
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string full = Path.GetFullPath(root).TrimEnd('\\');
+            HashTreeInto(full, full, map);
+            return map;
+        }
+
+        private static void HashTreeInto(string root, string dir, Dictionary<string, string> map)
+        {
+            foreach (string f in Directory.GetFiles(dir))
+                map[Path.GetFullPath(f).Substring(root.Length + 1)] = Sha256File(f);
+            foreach (string d in Directory.GetDirectories(dir))
+                HashTreeInto(root, d, map);
+        }
+
+        private static bool SameMap(Dictionary<string, string> a, Dictionary<string, string> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (KeyValuePair<string, string> kv in a)
+            {
+                string v;
+                if (!b.TryGetValue(kv.Key, out v) || v != kv.Value) return false;
+            }
+            return true;
+        }
+
+        private static bool SameNames(List<string> a, List<string> b)
+        {
+            List<string> x = new List<string>(a);
+            List<string> y = new List<string>(b);
+            x.Sort(StringComparer.OrdinalIgnoreCase);
+            y.Sort(StringComparer.OrdinalIgnoreCase);
+            return string.Join("\n", x) == string.Join("\n", y);
+        }
+
         // --- 报告与检查项 ---
 
         private static void AddCheck(List<object> checks, string id, string status, string detail)
@@ -404,11 +844,22 @@ namespace BinaryShield.Module2B
 
         private static void WriteReport(string outPath, string route, Dictionary<string, object> steps, List<object> checks, int exitCode)
         {
+            WriteReport(outPath, route, null, steps, checks, exitCode);
+        }
+
+        // extra（可为 null）：目录模式的 mode、included、skipped，写在 route 之后。
+        private static void WriteReport(string outPath, string route, Dictionary<string, object> extra,
+            Dictionary<string, object> steps, List<object> checks, int exitCode)
+        {
             Dictionary<string, object> r = new Dictionary<string, object>(StringComparer.Ordinal);
             r["tool"] = "BinaryShield";
             r["module"] = "2b";
             r["schemaVersion"] = "0.1";
             r["route"] = route;
+            if (extra != null)
+            {
+                foreach (KeyValuePair<string, object> kv in extra) r[kv.Key] = kv.Value;
+            }
             r["steps"] = steps;
             r["checks"] = checks;
             r["exitCode"] = exitCode;
@@ -576,20 +1027,40 @@ namespace BinaryShield.Module2B
         // --- 文件与路径 ---
 
         // 递归复制依赖目录（规则同 1C）。顶层跳过目标程序本身，已存在的文件不覆盖。
-        private static void CopyDependencies(string srcDir, string dstDir, string skipTopLevelName)
+        // excludePdb：输出时为 true（决定 3，*.pdb 不进入输出）；工作副本 work\in 为 false，与输入保持一致。
+        private static void CopyDependencies(string srcDir, string dstDir, string skipTopLevelName, bool excludePdb)
         {
             Directory.CreateDirectory(dstDir);
             foreach (string f in Directory.GetFiles(srcDir))
             {
                 string name = Path.GetFileName(f);
                 if (skipTopLevelName != null && string.Equals(name, skipTopLevelName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (excludePdb && IsPdb(name)) continue;
                 string dst = Path.Combine(dstDir, name);
                 if (!File.Exists(dst)) File.Copy(f, dst, true);
             }
             foreach (string d in Directory.GetDirectories(srcDir))
             {
-                CopyDependencies(d, Path.Combine(dstDir, Path.GetFileName(d)), null);
+                CopyDependencies(d, Path.Combine(dstDir, Path.GetFileName(d)), null, excludePdb);
             }
+        }
+
+        // 调试符号文件（决定 3：不进入输出）。
+        private static bool IsPdb(string name)
+        {
+            return name.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 决定 2：运行成功（退出码 0）后删除 out\work；--keep-work 时保留。
+        // 失败与复核 FAIL 时不调用本函数，保留 work 以便诊断。
+        // 调用前 out 已确认为空或不存在（Protect 检查），所以 out\work 只可能由本工具创建。
+        private static void RemoveWork(string outPath, bool keepWork)
+        {
+            if (keepWork) return;
+            string workDir = Path.Combine(outPath, "work");
+            if (!Directory.Exists(workDir)) return;
+            try { Directory.Delete(workDir, true); }
+            catch (Exception ex) { Console.Error.WriteLine("WARN: 无法删除中间目录 " + workDir + "（" + ex.Message + "），请手动删除。"); }
         }
 
         // 工作副本需要的运行时文件：*.dll、*.deps.json、*.runtimeconfig.json（N1）。

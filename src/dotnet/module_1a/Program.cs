@@ -48,7 +48,22 @@ namespace BinaryShield.Module1A
                 return 66;
             }
 
-            string sha256 = ComputeSha256(input);
+            // 决定 D4（spec 第 10.2 节 f）：读不到的文件（权限不足、被其它进程独占）返回 66，不写 JSON。
+            string sha256;
+            try
+            {
+                sha256 = ComputeSha256(input);
+            }
+            catch (IOException ex)
+            {
+                Console.Error.WriteLine("错误: 无法读取输入文件: " + ex.Message);
+                return 66;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                Console.Error.WriteLine("错误: 无法读取输入文件: " + ex.Message);
+                return 66;
+            }
 
             ModuleDefMD mod = null;
             try
@@ -57,7 +72,30 @@ namespace BinaryShield.Module1A
             }
             catch (Exception ex)
             {
-                // 不是托管 .NET 程序(原生 PE)或文件损坏：友好输出 isManaged=false
+                // 决定 D4（spec 第 10.2 节 f）：Load 失败后先确认文件仍能打开。打不开是读取失败：退出码 66，不写 JSON。
+                string openError;
+                if (!TryOpen(input, out openError))
+                {
+                    Console.Error.WriteLine("错误: 无法读取输入文件: " + openError);
+                    return 66;
+                }
+                // 决定 D4（spec 第 10.2 节 f）：TryOpen 成功后文件又读不到（竞态）也是读取失败：返回 66，不写 JSON。
+                bool native;
+                try
+                {
+                    native = IsNativePe(input);
+                }
+                catch (IOException readEx)
+                {
+                    Console.Error.WriteLine("错误: 无法读取输入文件: " + readEx.Message);
+                    return 66;
+                }
+                catch (UnauthorizedAccessException readEx)
+                {
+                    Console.Error.WriteLine("错误: 无法读取输入文件: " + readEx.Message);
+                    return 66;
+                }
+                // 决定 D4（spec 第 10.2 节）：原生 PE 写 isManaged=false 并返回 0；损坏的文件写 isManaged=null 并返回 65。
                 JObj na = new JObj();
                 na.Add("tool", "BinaryShield");
                 na.Add("module", "1a");
@@ -66,13 +104,18 @@ namespace BinaryShield.Module1A
                 inNa.Add("path", FullPath(input));
                 inNa.Add("fileName", Path.GetFileName(input));
                 inNa.Add("sha256", sha256);
-                inNa.Add("isManaged", false);
+                inNa.Add("isManaged", native ? (object)false : null);
                 inNa.Add("error", ex.GetType().Name + ": " + ex.Message);
                 na.Add("input", inNa);
                 na.Add("assemblies", new JArr());
                 Emit(na, output, toStdout);
-                Console.Error.WriteLine("提示: 该文件不是托管 .NET 程序，本模块只处理托管 PE。");
-                return 0;
+                if (native)
+                {
+                    Console.Error.WriteLine("提示: 该文件不是托管 .NET 程序，本模块只处理托管 PE。");
+                    return 0;
+                }
+                Console.Error.WriteLine("错误: 文件损坏或无法解析（isManaged 为 null）。");
+                return 65;
             }
 
             try
@@ -206,6 +249,47 @@ namespace BinaryShield.Module1A
             }
             catch { }
             return mod.RuntimeVersion;
+        }
+
+        // 决定 D4（spec 第 10.3 节）：只看 PE 结构。true = PE 头有效，可选头装得下 NumberOfRvaAndSizes 声明的全部项（且不少于 15 项），且第 14 项（CLI 头）的 RVA 为 0，即原生 PE。
+        // 其它情况都返回 false（损坏）：不是 MZ、PE 头不可读、项数少于 15（没有第 14 项）、可选头装不下声明的全部项（2026-12-21 用户确认收紧），或 CLI 头存在但读取失败。
+        // 文件读不到时抛出 IOException / UnauthorizedAccessException（不返回 false），由 Main 按读取失败处理（退出码 66）。
+        private static bool IsNativePe(string path)
+        {
+            byte[] b = File.ReadAllBytes(path);
+            if (b.Length < 0x40 || b[0] != 0x4D || b[1] != 0x5A) return false;            // "MZ"
+            int pe = BitConverter.ToInt32(b, 0x3C);
+            if (pe < 0 || pe > b.Length - 24) return false;
+            if (b[pe] != 0x50 || b[pe + 1] != 0x45 || b[pe + 2] != 0 || b[pe + 3] != 0) return false;   // "PE\0\0"
+            int sizeOfOptional = BitConverter.ToUInt16(b, pe + 20);             // COFF 头的 SizeOfOptionalHeader（PE 签名之后第 16 字节）
+            int opt = pe + 24;
+            if (opt + 2 > b.Length) return false;
+            int magic = BitConverter.ToUInt16(b, opt);
+            int dirs;
+            int countAt;
+            if (magic == 0x10B) { dirs = opt + 96; countAt = opt + 92; }        // PE32
+            else if (magic == 0x20B) { dirs = opt + 112; countAt = opt + 108; } // PE32+
+            else return false;
+            if (countAt + 4 > b.Length) return false;
+            uint count = BitConverter.ToUInt32(b, countAt);                     // NumberOfRvaAndSizes：数据目录项数
+            if (count < 15) return false;                                       // 没有第 14 项：按损坏处理（2026-12-21 用户确认）
+            if (sizeOfOptional < (dirs - opt) + (long)count * 8) return false;  // 可选头装不下全部声明的项：按损坏处理（2026-12-21 用户确认收紧）
+            int cli = dirs + 14 * 8;                                            // 数据目录第 14 项，从 0 数起
+            if (cli + 8 > b.Length) return false;
+            return BitConverter.ToUInt32(b, cli) == 0;
+        }
+
+        // 决定 D4（spec 第 10.2 节 f）：能否打开文件。打不开时返回 false，并给出错误文字。
+        private static bool TryOpen(string path, out string error)
+        {
+            error = null;
+            try
+            {
+                using (File.OpenRead(path)) { }
+                return true;
+            }
+            catch (IOException ex) { error = ex.Message; return false; }
+            catch (UnauthorizedAccessException ex) { error = ex.Message; return false; }
         }
 
         private static string ComputeSha256(string path)

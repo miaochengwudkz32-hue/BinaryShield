@@ -90,13 +90,24 @@ Check '4e. 复核 e 为 PASS 或 WARN（不计入失败）' ($ce -and ($ce.statu
 
 Check '5. 保留 work\manifest.json 与 work\config.crproj' ((Test-Path -LiteralPath (Join-Path $out1 'work\manifest.json')) -and (Test-Path -LiteralPath (Join-Path $out1 'work\config.crproj')))
 
-# --- 6：非托管输入 → 65，且不生成 protected\ ---
+# --- 6: non-managed input (a real Windows PE with no CLI header) -> 65, no protected\ (1A isManaged false) ---
+# The fixture was a text file named .dll until 2026-12-21. Since D4 that file is damaged, not non-managed (see 6c).
+$natDir = Join-Path $work 'nat'
+New-Item -ItemType Directory -Force -Path $natDir | Out-Null
+$nativeIn = Join-Path $natDir 'kernel32.dll'
+Copy-Item -LiteralPath 'C:\Windows\System32\kernel32.dll' -Destination $nativeIn
+$out2 = Join-Path $work 'out2'
+$r2 = Invoke-1C @('protect', (Q $nativeIn), '--out', (Q $out2), '--confuser', (Q $Confuser))
+Check '6a. non-managed (native PE) input: exit 65' ($r2.Code -eq 65) "exit=$($r2.Code)"
+Check '6b. non-managed input: no protected\ created' (-not (Test-Path -LiteralPath (Join-Path $out2 'protected')))
+
+# --- 6c: damaged input (a .dll that is not a PE) -> 70 (1A exits 65, mapped to 70 by 1C; decision D2), no protected\ ---
 $badIn = Join-Path $inDir 'notpe.dll'
 [IO.File]::WriteAllText($badIn, 'this is not a PE file', $utf8)
-$out2 = Join-Path $work 'out2'
-$r2 = Invoke-1C @('protect', (Q $badIn), '--out', (Q $out2), '--confuser', (Q $Confuser))
-Check '6a. 非托管输入：退出码 65' ($r2.Code -eq 65) "exit=$($r2.Code)"
-Check '6b. 非托管输入：不生成 protected\' (-not (Test-Path -LiteralPath (Join-Path $out2 'protected')))
+$out2b = Join-Path $work 'out2b'
+$r2b = Invoke-1C @('protect', (Q $badIn), '--out', (Q $out2b), '--confuser', (Q $Confuser))
+Check '6c. damaged input (not a PE): exit 70 (D2)' ($r2b.Code -eq 70) "exit=$($r2b.Code)"
+Check '6d. damaged input: no protected\ created' (-not (Test-Path -LiteralPath (Join-Path $out2b 'protected')))
 
 # --- 7：输出目录已存在且非空 → 64，原有文件不被改动 ---
 $out3 = Join-Path $work 'out3'
@@ -148,6 +159,20 @@ New-Item -ItemType Directory -Force -Path $subDir | Out-Null
 $out9 = Join-Path $work 'out14'
 $r9 = Invoke-1C @('protect', (Q $cfgIn), '--out', (Q $out9), '--confuser', (Q $Confuser))
 Check '14. 依赖子目录 x64\libnative.dll 被复制到 protected\x64\' ($r9.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $out9 'protected\x64\libnative.dll'))) "exit=$($r9.Code)"
+
+# --- 15: an input .pdb (debug symbols) next to the input must not reach protected\ (decision 3, 2026-12-21) ---
+$pdbSrcDir = Join-Path $work 'pdbsrc'
+New-Item -ItemType Directory -Force -Path $pdbSrcDir | Out-Null
+[IO.File]::WriteAllText((Join-Path $pdbSrcDir 'sample.cs'), 'public static class PdbProbe { }', $utf8)
+& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /debug:full /target:library ('/out:' + (Join-Path $pdbSrcDir 'sample.dll')) (Join-Path $pdbSrcDir 'sample.cs') | Out-Null
+$pdbMade = Test-Path -LiteralPath (Join-Path $pdbSrcDir 'sample.pdb')
+Check '15a. test sample.pdb was made by csc /debug:full' $pdbMade
+if ($pdbMade) { Copy-Item -LiteralPath (Join-Path $pdbSrcDir 'sample.pdb') -Destination (Join-Path $cfgDir 'sample.pdb') }
+$out15 = Join-Path $work 'out15'
+$r15 = Invoke-1C @('protect', (Q $cfgIn), '--out', (Q $out15), '--confuser', (Q $Confuser))
+Check '15b. input has a .pdb: exit 0, protected\sample.dll exists' ($r15.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $out15 'protected\sample.dll'))) "exit=$($r15.Code)"
+$pdbs15 = @(Get-ChildItem -LiteralPath (Join-Path $out15 'protected') -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue)
+Check '15c. protected\ has no .pdb file (decision 3)' ($pdbMade -and ($pdbs15.Count -eq 0)) ("found " + $pdbs15.Count)
 
 # --- 11：仓库内没有任何文件被改动 ---
 $gitAfter = (& git -C $root status --porcelain) -join "`n"

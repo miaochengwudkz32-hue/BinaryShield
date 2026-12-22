@@ -1,7 +1,10 @@
 # Benchmark for Module 2B (bs.exe, unified CLI). Written before the feature code (STEP 2).
 #
 #   Group R  argument checks, routing and refusals. Nothing is protected in this group.
+#            R5 uses a real Windows DLL (65); R5b is a damaged file (70, decision D2).
 #   Group E  .NET 8 route end to end: 1A -> 2A -> Obfuscar -> checks. Needs dotnet and Obfuscar.
+#            E11: out\work is removed after success (decision 2). E12: a failed run keeps out\work\obfuscar.log.
+#            E13: no .pdb in out\protected (decision 3).
 #   Group F  .NET Framework route: a full run with ConfuserEx2 1.6.0 (F2), a ConfuserEx2 failure mapped
 #            to 75 (F3), and the pass-through of 1C's refusal (F1). ConfuserEx2 comes from -ConfuserCli
 #            (default tools\ConfuserEx-1.6.0\Confuser.CLI.exe); if it is missing, F2 and F3 print NOT RUN.
@@ -168,6 +171,12 @@ $nativeBytes[0] = 0x4D
 $nativeBytes[1] = 0x5A
 [IO.File]::WriteAllBytes($native, $nativeBytes)
 
+# A real Windows DLL (valid PE, no CLI header). 1A reports isManaged=false, so 2B refuses it with 65 (R5).
+$kernelSrc = "C:\Windows\System32\kernel32.dll"
+if (-not (Test-Path -LiteralPath $kernelSrc)) { Write-Host "[missing] $kernelSrc" -ForegroundColor Red; exit 2 }
+$nativePe = Join-Path $fx "kernel32.dll"
+Copy-Item -LiteralPath $kernelSrc -Destination $nativePe
+
 # Stand-ins for a broken Obfuscar (not an assembly, so dotnet exits non-zero) and a broken ConfuserEx2.
 $stubDir = Join-Path $fx "stub"
 New-Item -ItemType Directory -Force -Path $stubDir | Out-Null
@@ -213,8 +222,13 @@ $x = Invoke-Tool $bs @("frobnicate")
 Check "R" "R4 unknown command: exit 64" ($x.Code -eq 64) "exit $($x.Code)"
 
 $o = Join-Path $rRoot "r5_out"
+$x = Invoke-Tool $bs @("protect", $nativePe, "--out", $o, "--bin-dir", $dist, "--confuser", $fakeConf)
+Check "R" "R5 non-managed PE (kernel32.dll copy, isManaged false): exit 65, output not created" (($x.Code -eq 65) -and (-not (Test-Path -LiteralPath $o))) "exit $($x.Code)"
+
+# R5b (decision D2): a damaged file (MZ and zeros). 1A exits 65 (isManaged null); 2B maps a 1A failure to 70.
+$o = Join-Path $rRoot "r5b_out"
 $x = Invoke-Tool $bs @("protect", $native, "--out", $o, "--bin-dir", $dist, "--confuser", $fakeConf)
-Check "R" "R5 non-managed input: exit 65, output not created" (($x.Code -eq 65) -and (-not (Test-Path -LiteralPath $o))) "exit $($x.Code)"
+Check "R" "R5b damaged file (MZ and zeros): exit 70, output not created (D2)" (($x.Code -eq 70) -and (-not (Test-Path -LiteralPath $o))) "exit $($x.Code)"
 
 $cases = @(
     @{ id = "R6"; dll = $fake6;   tfm = "NETCoreApp,Version=v6.0" },
@@ -284,9 +298,9 @@ $eRoot = Join-Path $work "E"
 New-Item -ItemType Directory -Force -Path $eRoot | Out-Null
 $e1Out = Join-Path $eRoot "out"
 $hashBefore = Get-Sha $dll8
-$x = Invoke-Tool $bs @("protect", $dll8, "--out", $e1Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll)
+$x = Invoke-Tool $bs @("protect", $dll8, "--out", $e1Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll, "--keep-work")
 $hashAfter = Get-Sha $dll8
-Check "E" "E1 .NET 8 route: exit 0" ($x.Code -eq 0) "exit $($x.Code)"
+Check "E" "E1 .NET 8 route with --keep-work: exit 0" ($x.Code -eq 0) "exit $($x.Code)"
 
 $protDll = Join-Path $e1Out "protected\Sample.dll"
 Check "E" "E2 out\protected\Sample.dll exists" (Test-Path -LiteralPath $protDll)
@@ -331,7 +345,7 @@ if (Test-Path -LiteralPath $cfgPath) {
 }
 Check "E" "E7 work\obf.xml has one SkipNamespace rx rule (module 2A rule)" $cfgOk
 
-Check "E" "E8 work\ kept, including work\in and Obfuscar's raw output (N4)" ((Test-Path -LiteralPath (Join-Path $e1Out "work\in")) -and (Test-Path -LiteralPath (Join-Path $e1Out "work\protected")))
+Check "E" "E8 work\ kept by --keep-work (E1), including work\in and Obfuscar's raw output (N4, decision 2)"((Test-Path -LiteralPath (Join-Path $e1Out "work\in")) -and (Test-Path -LiteralPath (Join-Path $e1Out "work\protected")))
 
 $runtimeOk = (Test-Path -LiteralPath (Join-Path $e1Out "protected\Sample.runtimeconfig.json")) -and (Test-Path -LiteralPath (Join-Path $e1Out "protected\Sample.deps.json"))
 Check "E" "E9 out\protected has Sample.runtimeconfig.json and Sample.deps.json (needed to run with dotnet)" $runtimeOk
@@ -342,6 +356,19 @@ $rep10Ok = $false
 $rep10 = Join-Path $e10Out "bs-report.json"
 if (Test-Path -LiteralPath $rep10) { $rep10Ok = ((Read-Json $rep10).exitCode -eq 75) }
 Check "E" "E10 Obfuscar cannot run: exit 75, bs-report.json says 75" (($x.Code -eq 75) -and $rep10Ok) "exit $($x.Code)"
+
+# E11 (decision 2): without --keep-work, out\work is removed after a successful run; out\protected stays.
+$e11Out = Join-Path $eRoot "out_default"
+$x = Invoke-Tool $bs @("protect", $dll8, "--out", $e11Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll)
+Check "E" "E11 default run (no --keep-work): exit 0, out\work removed, out\protected kept (decision 2)" (($x.Code -eq 0) -and (-not (Test-Path -LiteralPath (Join-Path $e11Out "work"))) -and (Test-Path -LiteralPath (Join-Path $e11Out "protected\Sample.dll"))) "exit $($x.Code)"
+
+# E12 (decision 2): a failed run keeps out\work, so obfuscar.log can be read (E10 is the failed run).
+Check "E" "E12 failed run keeps out\work\obfuscar.log (decision 2)" (Test-Path -LiteralPath (Join-Path $e10Out "work\obfuscar.log")) ""
+
+# E13 (decision 3): the original .pdb is not copied to out\protected. The build puts Sample.pdb next to Sample.dll.
+$pdbE1 = @(Get-ChildItem -LiteralPath (Join-Path $e1Out "protected") -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue)
+$e13Pre = (Test-Path -LiteralPath (Join-Path $sample8Out "Sample.pdb")) -and (Test-Path -LiteralPath (Join-Path $e1Out "protected\Sample.dll"))
+Check "E" "E13 out\protected has Sample.dll and no .pdb file (decision 3; needs Sample.pdb in the build)" ($e13Pre -and ($pdbE1.Count -eq 0)) ("found " + $pdbE1.Count + " .pdb")
 
 # ---------- Group F: .NET Framework route, pass-through only ----------
 
@@ -373,6 +400,7 @@ if (Test-Path -LiteralPath $ConfuserCli) {
         $f2RepOk = ($r2j.route -eq 'netfx') -and ($r2j.exitCode -eq 0)
     }
     Check "F" "F2 bs-report.json: route netfx, exitCode 0" $f2RepOk
+    Check "F" "F2 out\work removed after success (decision 2)" (($x.Code -eq 0) -and (-not (Test-Path -LiteralPath (Join-Path $f2Out "work")))) ""
     Check "F" "F2 input EXE unchanged (SHA256 before and after)" ($sha2Before -eq $sha2After)
 
     # F3: the helper reference is missing from the input folder, so ConfuserEx2 fails.
@@ -396,6 +424,7 @@ if (Test-Path -LiteralPath $ConfuserCli) {
     $f3RepOk = $false
     if (Test-Path -LiteralPath $f3Rep) { $f3RepOk = ((Read-Json $f3Rep).exitCode -eq 75) }
     Check "F" "F3 bs-report.json says 75" $f3RepOk
+    Check "F" "F3 failed run keeps out\work (decision 2)" (Test-Path -LiteralPath (Join-Path $f3Out "work")) ""
 } else {
     NotRun "F" "F2 .NET Framework route, full run: exit 0 and protected output" ("ConfuserEx2 not found at " + $ConfuserCli)
     NotRun "F" "F3 .NET Framework route: ConfuserEx2 failure maps to 75" ("ConfuserEx2 not found at " + $ConfuserCli)
