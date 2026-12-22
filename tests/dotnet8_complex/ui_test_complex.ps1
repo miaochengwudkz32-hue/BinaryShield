@@ -8,7 +8,7 @@
 # This script maps them to screen pixels with the window's live client origin and the ratio between
 # the real and the logged client size. Nothing is calibrated per machine.
 #
-# Wheel scrolling is not part of this test. The WSLg wheel input was unreliable.
+# Wheel scrolling is not part of this test. The WSLg wheel input was unreliable (see the progress log 2026-11-12).
 #
 # Two modes:
 #   Windows (default): starts ExePath directly.

@@ -56,7 +56,7 @@
   - 只支持 Windows。
   - "Other runtimes rather than .Net Framework and CoreCLR are not supported"。这句话描述的是旧版本的 .NET Core 支持，不能推出它对 .NET 8 有效。
 - 在 KoiVM 的四个仓库中搜索 issue 关键词 "avalonia"，结果均为 0 条。这只说明没有人报告，不代表兼容。
-- 如果将来要用，集成方式是复用 1C 的 Confuser.CLI 路线：1B 需要增加 `plugin` 元素和保护项。它只适用于 .NET Framework 程序，因为 ConfuserEx 1.6.0 不处理 .NET 8（见 the progress log 2026-11-02）。
+- 如果将来要用，集成方式是复用 1C 的 Confuser.CLI 路线：1B 需要增加 `plugin` 元素和保护项。它只适用于 .NET Framework 程序，因为 ConfuserEx 1.6.0 不处理 .NET 8（见 进度日志 2026-11-02）。
 
 ### 2.2 OldRod 的意义
 

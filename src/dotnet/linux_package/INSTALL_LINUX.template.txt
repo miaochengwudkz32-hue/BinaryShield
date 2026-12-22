@@ -1,0 +1,23 @@
+Linux 运行说明：{APP}（Avalonia 程序，Linux x64）
+
+本文件夹由 BinaryShield 打包。运行前先装好下面的环境。
+
+1. .NET 8 运行时
+   本包不含 .NET 运行时。需要安装 .NET 8 运行时（Microsoft.NETCore.App 8.x）。
+   安装方法见微软官方文档：https://learn.microsoft.com/dotnet/core/install/linux
+   检查：运行 dotnet --list-runtimes，输出里应有一行以 Microsoft.NETCore.App 8. 开头的记录。
+
+2. 系统库（以 Ubuntu 或 Debian 为例；包名因发行版而异）
+   - libicu（全球化数据）：sudo apt install libicu-dev（会装上 libicu 运行库）
+   - X11 库：libice6、libsm6、libxi6、libxext6、libxrender1
+     sudo apt install libice6 libsm6 libxi6 libxext6 libxrender1
+
+3. 可执行权限
+   如果运行时提示 Permission denied，先执行：
+   chmod +x {APP}
+   （从 Windows 复制过来的文件常常没有可执行权限。）
+
+4. 启动
+   ./{APP}
+
+注意：环境变量 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 只用于没有 libicu 的测试机，正式运行时不要设置。

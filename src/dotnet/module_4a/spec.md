@@ -318,7 +318,7 @@ ret
 | 递归深度 | 每次 VM 调用占用多层 .NET 栈帧；`tail.` 被忽略 | 测量最大深度，记为限制 | B（深递归用例） |
 | 回调进入原生代码 | `UnmanagedCallersOnly`、函数指针、SkiaSharp 回调 | 排除 `UnmanagedCallersOnly`；普通委托回调可改写 | D（SkiaSharp 渲染） |
 | 静态构造顺序 | `.cctor` 排除；字段访问器可能改变初始化时机 | `.cctor` 排除；测试触发顺序 | B |
-| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的目标程序 DLL 曾被 Defender 标为可疑（未证实是误报） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
+| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的 `目标程序 DLL` 曾被 Defender 标记（未证实是误报） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
 | Linux | 运行时纯托管；但 Linux 上已有未解决的 wheel 计数抖动（2026-11-12） | 用 ComplexDemo（无 wheel 检查）在 Linux 运行 | D |
 
 ## 11. 测试计划（STEP 2，已写）
@@ -329,7 +329,7 @@ ret
 - **A 契约**：退出码；报告内容；硬规则排除；拒绝 Avalonia 程序集名；输入 SHA-256 不变；输出已存在 → 73；未选中方法的归一化指令序列不变。
 - **B 语义（差分测试）**：原版与改写版输出一致。覆盖：整数溢出与除零的异常类型、空引用异常、`ldstr` 引用相等、`try/finally` 与 `leave`、lambda 与事件委托、`InitializeArray`、装箱与拆箱、泛型类中的非泛型方法、调用泛型方法、深递归。
 - **C 负面**：不合格方法 → 65 且不写 DLL；篡改 blob → 运行时拒绝执行。
-- **D Avalonia**：`tests/dotnet8_complex`（ComplexDemo，23 项 UI 检查）选中若干目标方式方法（ViewModel 命令、转换器、事件处理）。Windows 与 Linux 运行。
+- **D Avalonia**：`tests/dotnet8_complex`（ComplexDemo，23 项 UI 检查）选中若干典型方法（ViewModel 命令、转换器、事件处理）。Windows 与 Linux 运行。
 - **E 性能**：选中方法的执行时间与帧时间，对比原版。阈值见 D12。
 - **F 覆盖率报告**：在目标程序（或 ComplexDemo）上统计 D 类各原因码的方法数。**这是判断第一版是否可用的关键数据。**
 - **G 静态检查**（STEP 2 修订）：G01 检查 blob 存在（`BSVM`），且字面量的 ASCII 形式不出现在任何受保护的 DLL 中。UTF-16 形式不检查，因为 .NET 的字符串堆总是 UTF-16，普通构建也有（见第 12 节）。G02 报告 UTF-16 残留（INFO）。
@@ -359,7 +359,7 @@ ret
 
 ## 14. STEP 3 验证结果（2026-12-20）
 
-研究代码在 临时目录（`asmres_probe`，不在仓库）。AsmResolver 版本 6.1.0（NuGet，MIT）。
+研究代码在 scratchpad（`asmres_probe`，不在仓库）。AsmResolver 版本 6.1.0（NuGet，MIT）。
 
 ### 14.1 AsmResolver 在 .NET 8 程序集上（已测）
 

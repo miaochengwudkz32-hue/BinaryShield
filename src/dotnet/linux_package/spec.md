@@ -1,7 +1,7 @@
-# Linux 交付打包 — spec（草案，STEP 1）
+# Linux 交付打包 — spec（STEP 1，已确认）
 
-**状态：草案，等待确认。** 没有写代码，没有写基准。确认后进入 STEP 2（先写基准并红跑，再写代码）。
-**暂定名**：linux_package（未编号）。**暂定位置**：`src/dotnet/linux_package/spec.md`。编号和位置由你决定。
+**状态：STEP 1 已确认（2026-12-22）。** L1–L4 按推荐确认。STEP 2 基准：`tests/benchmarks/test_linux_package.ps1`。**STEP 3–5 完成（2026-12-22）：** 构建脚本 `build_linux_package.ps1` 和安装说明模板已写（细节见 §3.2）。基准 16 项检查 0 FAIL，**P6 NOT RUN**（需要 `-RunUi`，会移动鼠标，等用户同意）。STEP 6 自审未发现需要修改的问题。**模块未完成**：P6 未跑，STEP 8 交叉审查未做。
+**名称**：linux_package（未编号，L4 已确认）。**位置**：`src/dotnet/linux_package/`（L4 已确认）。
 
 ## 1. 目的
 
@@ -13,69 +13,89 @@ CLAUDE.md 的 Linux 计划第 c 步（"构建 Linux 测试包：Linux 原生库�
 
 ## 2. 输入
 
-- **Linux 发布目录**：`dotnet publish -c Release -r linux-x64`（自包含还是框架依赖，见决定 L1）。Linux 原生库（如 `libSkiaSharp.so`、`libHarfBuzzSharp.so`）在这个目录里。
+- **Linux 发布目录**：`dotnet publish -c Release -r linux-x64 --self-contained false`（L1 已确认：框架依赖）。Linux 原生库（如 `libSkiaSharp.so`、`libHarfBuzzSharp.so`）在这个目录里。发布在工作目录中做，不写入项目的 `bin`、`obj`（与 2B 的 DV 组相同）。
 - **不能用 Windows 发布目录**：它的原生库是 Windows 的 `.dll`，Linux 上不能加载。
 - **保护工具**：bs.exe 目录模式（2B），和 Windows 版用同一套规则（2A 生成的正则规则）。
 
 ## 3. 输出
 
-一个文件夹（建议放在 `tests\dotnet8_avalonia\out\linux\` 这类位置）：
+一个文件夹（默认 `tests\dotnet8_avalonia\out\linux_package\`。不用 `out\linux\`：那里是 WSL 测试的 `syslibs`，混用会让旧文件冒充新结果）：
 
 - 保护后的托管 DLL（由 bs.exe 写出）；
-- 其余文件逐字节不变，包括 Linux 原生库；
-- 程序入口是 ELF 可执行文件（如 `ListDemo`，没有 `.exe` 后缀）；
+- 其余文件逐字节不变，包括 Linux 原生库；不含 `*.pdb`；
+- 程序入口是 ELF 可执行文件 `ListDemo`（没有 `.exe` 后缀）；
+- `INSTALL_LINUX.txt`：安装说明（.NET 8 运行时、libicu、X11 库的名字、`chmod +x`）；
 - 一份核对报告，列出每个原生库的文件格式和来源。
+
+### 3.1 命令行（STEP 2 为基准暂定，STEP 4 前可以改）
+
+```
+powershell -ExecutionPolicy Bypass -File src\dotnet\linux_package\build_linux_package.ps1 -OutDir <包目录> -WorkDir <工作目录> -ObfuscarDll <GlobalTools.dll>
+```
+
+- `-OutDir`：输出的包目录（默认 `tests\dotnet8_avalonia\out\linux_package`）。
+- `-WorkDir`：工作目录（默认 `tests\dotnet8_avalonia\out\linux_package_work`）。固定布局：`<WorkDir>\publish`（Linux 发布）、`<WorkDir>\bs`（bs.exe 的 `--out`，含 `bs-report.json` 和 `protected\`）。
+- `-ObfuscarDll`：默认 `dist\obfuscar\GlobalTools.dll`。
+- bs.exe 用 `dist\bs.exe`，并传 `--bin-dir dist`。
+- 退出码：见 §3.2。
+
+### 3.2 STEP 4 实现细节（2026-12-22）
+
+- **文件**：`build_linux_package.ps1`（构建脚本）、`INSTALL_LINUX.template.txt`（安装说明模板，UTF-8）。脚本只用 ASCII，因为 Windows PowerShell 5.1 按系统编码读取无 BOM 的 .ps1，中文会乱码。
+- **额外参数**：`-ProjectPath`（默认 `tests\dotnet8_avalonia\ListDemo\ListDemo.csproj`）、`-BinDir`（默认 `dist`，含 bs.exe 和它的工具）、`-AppName`（默认 `ListDemo`）、`-CleanWork`。
+- **退出码**：0 包已生成并通过核对；64 文件夹不能用（`-OutDir` 已存在且非空或不是文件夹；`-WorkDir` 不是本脚本建的；两者相同或互相包含）；66 前置条件缺失（dotnet、bs.exe、GlobalTools.dll、项目文件、安装说明模板）；70 `dotnet publish` 失败（日志 `<WorkDir>\publish.log`）；71 bs.exe 失败（日志 `<WorkDir>\bs.log`）；72 核对失败（细节在 `<OutDir>\package-report.txt`）；73 未预料的错误。
+- **工作目录**：脚本在里面放标记文件 `work-marker.txt`。下次运行时只替换带标记的目录或空目录，其它目录一律拒绝（退出码 64），不删除。成功后保留工作目录（发布输出和 bs.exe 输出），`-CleanWork` 才删除。
+- **发布**：在工作目录里的副本上进行（复制时跳过 `bin`、`obj`），项目目录不被改动。
+- **包目录**：`-OutDir` 必须不存在或为空，避免旧文件混进新包。
+- **安装说明**：由模板生成，`{APP}` 替换为程序名。
+- **package-report.txt**：核对结果（PASS/FAIL 和细节）、bs.exe 退出码、包内每个 ELF 文件的格式和来源（来自 `ListDemo.deps.json` 的原生资产，找不到时写"SDK 输出"）。不含绝对路径。
+- **核对项与基准的对应**：V1↔P1，V2↔P2，V3↔P3，V4↔P7，V5↔P9，V6↔P5（pdb 部分），V7↔P8，V8↔P4，V9↔P5（逐字节部分）。P6 不在脚本里，只在基准里（需要 `-RunUi`）。
+- **手工检查的拒绝路径**（不在基准里，2026-12-22）：`-OutDir` 非空 → 64；`-WorkDir` 不是本脚本建的 → 64，里面的文件保留；`-ObfuscarDll` 缺失 → 66。
 
 ## 4. 方法
 
-**方案 A（推荐）：直接用 bs.exe 保护 Linux 发布目录。**
+**方案 A（推荐，已采用）：直接用 bs.exe 保护 Linux 发布目录。**
 - 不写新的保护代码。新增的只是"发布 linux-x64"这一前置步骤。
 - 依据：目录模式的"其余文件逐字节不变"已在 Windows 上测过（基准 DV、DA 组）。Linux 原生库是 `.so` 文件，不是 `.dll`，目录模式会原样复制。
 
 **方案 B（不推荐）：沿用 `run_linux_test.ps1` 的做法。**
-- 它只保护 `ListDemo.dll`，规则是 `run_test.ps1` 的通配符规则（`Avalonia*`），不是 bs.exe 的正则规则。
-- 所以它测到的不是交付的那套配置。适合当对照，不适合作为交付步骤。
+- 它用自包含发布，直接调用 Obfuscar，只保护 `ListDemo.dll`，规则是 `run_test.ps1` 的通配符规则（`Avalonia*`），不是 bs.exe 的正则规则。
+- 所以它测到的不是交付的那套配置。保留作对照，不作为交付步骤。
 
-## 5. 需要你确认的决定
+## 5. 已确认的决定（2026-12-22，全部按推荐）
 
-**L1. 运行时：自包含还是框架依赖？**
-- 自包含：包里带 .NET 运行时，目标方的 Linux 上不用装 .NET。
-- 框架依赖：目标方的 Linux 上要装 .NET 8 运行时，包小得多。
-- 风险（未验证）：CLAUDE.md 写明，2A 目录模式会对每个顶层 DLL 运行 1A，并把 .NET 8 托管 DLL 合并进同一个 obf.xml。自包含发布把运行时的程序集（如 `System.Private.CoreLib.dll`）也放进了目录，它们可能被纳入保护。本项目没有测过自包含目录。
-- **我的推荐：框架依赖**，前提是目标方能装 .NET 8 运行时。这样 bs.exe 的目录规则不用改。如果目标方装不了运行时，就要先给 2B 加"排除运行时程序集"的规则，那需要单独的 spec。
+- **L1 运行时：框架依赖。** 目标方的 Linux 上要装 .NET 8 运行时，包小，bs.exe 的目录规则不用改。自包含的风险（运行时程序集被纳入保护）未验证，本模块不做；P7 防止误发布成自包含。目标方装不了运行时时，需要另写 spec：给 2B 加"排除运行时程序集"的规则。
+- **L2 X11 系统库：写进说明，不打包。** 测试机上的库（`libice6`、`libsm6`、`libxi6`、`libxext6`、`libxrender1`）由 `setup_linux_libs.sh` 解压到 `syslibs`，只用于测试。
+- **L3 全球化：目标方的 Linux 安装 libicu。** invariant 模式（`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`）只用于没有 libicu 的测试机，并在说明中写明。P9 保证包本身不开启 invariant。
+- **L4 模块名和位置：** 暂定 `linux_package`，位置 `src/dotnet/linux_package/`，不占模块编号。它只负责打包，保护仍由 bs.exe 完成。
 
-**L2. X11 系统库：打包，还是写进说明？**
-- 测试机上用的 X11 库（`libice6`、`libsm6`、`libxi6`、`libxext6`、`libxrender1`）是系统库，`setup_linux_libs.sh` 在不用 root 的情况下把它们解压到 `out\linux\syslibs`。
-- **我的推荐：写进说明，不打包。** 系统库体积大、与版本相关，打包容易出问题。
-
-**L3. 全球化（ICU）：装 libicu，还是用 invariant 模式？**
-- 测试机没有 libicu，所以测试时用 `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`。
-- invariant 模式下，日期、数字格式和排序可能与 Windows 不同。
-- **我的推荐：目标方的 Linux 装 libicu。** invariant 只用于没有 libicu 的测试机，并写进说明。
-
-**L4. 模块名和位置**：暂定 `linux_package`，位置 `src/dotnet/linux_package/`。
-
-## 6. 核对项（STEP 2 基准的草案）
+## 6. 核对项（STEP 2 基准：`tests/benchmarks/test_linux_package.ps1`）
 
 | 编号 | 检查内容 |
 |---|---|
-| P1 | 发布目录里有 `ListDemo`，且它是 ELF 文件（前 4 字节为 `7F 45 4C 46`） |
-| P2 | 包内没有 `runtimes\win-*` 下的文件 |
-| P3 | 包内每个 `.so` 文件都是 ELF |
-| P4 | bs.exe 报告的检查（与 2B 目录模式 DV 组相同的那些）全部 PASS |
-| P5 | 未保护的文件与输入逐字节相同（n7） |
-| P6 | WSL2 上 `ui_test.ps1 -LinuxExe` 通过：明文版 9/9，保护版 9/9（与 `run_linux_test.ps1` 相同的检查） |
-| P7 | 仅在自包含时：运行时程序集未被改动，或报告里有明确说明（取决于 L1） |
+| B0 | 构建脚本运行并退出码 0（§3.1） |
+| P1 | 包内有 `ListDemo`，且它是 ELF 文件（前 4 字节为 `7F 45 4C 46`） |
+| P2 | 包内没有 Windows 原生库：没有 `runtimes\win*` 下的文件，也没有不含 CLI 头的 PE 文件（即 Windows 原生 DLL） |
+| P3 | 包内有 `libSkiaSharp.so`，至少一个 `.so`，且每个 `.so` 都是 ELF |
+| P4 | bs.exe 报告的检查 n1、n2、n4、n5、n6、n7、n8 全部 PASS（与 2B 的 DV 组相同），且 `ListDemo.dll` 与发布目录不同 |
+| P5 | 报告 `included` 之外的文件（不含 `*.pdb`）与发布目录逐字节相同（n7）；包内没有 `*.pdb` |
+| P6 | WSL2 上 `ui_test.ps1 -LinuxExe`：发布版和包各自退出码 0（即 9/9，与 `run_linux_test.ps1` 相同）。需要 `-RunUi`，会移动鼠标；不加开关时 NOT RUN |
+| P7 | 框架依赖（L1）：包内没有 `System.Private.CoreLib.dll` 和 `libcoreclr.so` |
+| P8 | `INSTALL_LINUX.txt` 写明 .NET 8、libicu、五个 X11 库的名字，以及 `chmod +x` |
+| P9 | `ListDemo.runtimeconfig.json` 没有开启 `System.Globalization.Invariant`（L3） |
 
-P2 和 P3 要在基准里用脚本实现，不能只靠人工看。
+P1–P9 都由脚本判定，不靠人工看。没有包时（B0 失败），每个 P 检查都报 FAIL，不会因为没有文件而虚假通过。
 
 ## 7. 已知限制
 
 - **原生 Linux 没有测过。** 目前只在 WSL2（WSLg）上测过测试程序。
 - **WSLg 有时丢滚轮格**（`run_linux_test.ps1` 有记录）。`ui_test.ps1` 会补发丢失的格数，根因没有找到。
+- **可执行位会丢失。** 从 Windows 复制的 `ListDemo` 没有可执行位，安装说明要求 `chmod +x`（P8）。
 - **平台相关代码检查不了**：Windows 专有的 P/Invoke、注册表访问、反斜杠路径，静态检查发现不了，需要人工看或在 Linux 上运行（CLAUDE.md 前置条件 3）。
 - **目标框架要以完整运行目录为准。** CLAUDE.md 里关于目标程序目标框架的两处记录不一致（一处写 .NET 8，一处写未验证）。
 - **通过测试程序不等于通过目标程序。** ListDemo 只是替身。
+- **`run_linux_test.ps1` 不是交付方案。** 它用自包含发布和通配符规则，保留作对照。
+- **发布在工作目录副本上进行。** 项目目录外的 MSBuild 配置（Directory.Build.*、global.json、nuget.config）可能影响结果。2026-12-22 检查：测试项目的上层目录里没有这些文件。
 
 ## 8. 不做的事
 
@@ -84,8 +104,9 @@ P2 和 P3 要在基准里用脚本实现，不能只靠人工看。
 - 不保护 ELF 原生库（那是 3B，另起模块）。
 - 不打包 X11 系统库（见 L2）。
 
-## 9. 进入 STEP 2 前需要确认的
+## 9. STEP 1 确认记录
 
-1. L1 至 L4 的选择（或同意我的推荐）。
-2. 模块名和位置（L4）。
-3. 目标方完整运行目录（CLAUDE.md 的 W4）不是 STEP 2 的前提：基准可以先用测试程序。但目标程序的验收依赖它。
+1. L1–L4：按推荐确认（2026-12-22）。
+2. 模块名和位置（L4）：按推荐确认。
+3. §3.1 的命令行、`build_linux_package.ps1`、`INSTALL_LINUX.txt` 这些名字是 STEP 2 为基准暂定的，STEP 4 前可以改。
+4. 目标方完整运行目录（CLAUDE.md 的 W4）不是 STEP 2 的前提：基准先用测试程序。但目标程序的验收依赖它，仍待办。
