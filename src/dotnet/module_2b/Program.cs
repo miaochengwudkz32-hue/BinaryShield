@@ -12,8 +12,8 @@
 // 目录输入（spec 16）只走 .NET 8 路由：2A 目录模式决定纳入与跳过，2B 编排 Obfuscar 并复核。
 // 退出码: 0 成功 | 2 ConfuserEx2 版本不符（1C 透传）| 3 复核有 FAIL
 //         | 64 用法错误 / 输出目录非空或与输入重叠 / 缺少路由所需参数
-//         | 65 非托管或框架不受支持 | 66 文件缺失 | 70 内部步骤失败 | 73 无法写入
-//         | 75 外部工具失败（ConfuserEx2 或 Obfuscar 无法运行、超时、或返回非 0）
+//         | 65 非托管、框架不受支持，或目录输入是自包含发布 | 66 文件缺失 | 70 内部步骤失败 | 73 无法写入
+//         | 75 外部工具失败（Obfuscar 非 0 或超时；1A、2A 超时；ConfuserEx2 步骤失败）
 //
 // 兼容性: 用 .NET Framework 自带 csc（C# 5）编译，不用字符串插值、?. 等新语法。
 
@@ -44,7 +44,8 @@ namespace BinaryShield.Module2B
             "  bs analyze <输入.dll|exe> [输出.json]\n" +
             "  bs protect <输入.dll|exe|目录> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--exclude <glob>]... [--keep-work]";
 
-        private const int ToolTimeoutMs = 10 * 60 * 1000;   // 与 1C 的单步超时相同
+        // 与 1C 的单步超时相同。BS_TOOL_TIMEOUT_MS 只供测试缩短超时（毫秒，spec 17.2）。
+        private static readonly int ToolTimeoutMs = ReadToolTimeoutMs();
         private const int DrainTimeoutMs = 5000;            // 进程结束后等待异步输出的上限
         private const int TailChars = 4000;
 
@@ -101,6 +102,7 @@ namespace BinaryShield.Module2B
 
             string output;
             int code = RunTool(Path.Combine(binDir, "module_1a.exe"), arguments, binDir, false, out output);
+            if (code == -2) throw new Fail(75, "1A 超时。\n" + Tail(output));
             if (code < 0) throw new Fail(70, output);
             return code;
         }
@@ -155,6 +157,7 @@ namespace BinaryShield.Module2B
                 string output;
                 int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                     Quote(inputPath) + " " + Quote(routeJson), tmp, true, out output);
+                if (c1a == -2) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
                 if (c1a != 0) throw new Fail(70, "1A 分析输入失败（退出码 " + c1a + "）:\n" + Tail(output));
 
                 IDictionary root = ReadJsonDict(routeJson);
@@ -322,6 +325,7 @@ namespace BinaryShield.Module2B
             int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(Path.Combine(inDir, targetName)) + " " + Quote(manifest), workDir, true, out output);
             steps["module_1a"] = c1a;
+            if (c1a == -2) throw new Fail(75, "1A 超时（分析工作副本）。\n" + Tail(output));
             if (c1a != 0) throw new Fail(70, "1A 分析工作副本失败（退出码 " + c1a + "）:\n" + Tail(output));
 
             int c2a = RunTool(Path.Combine(binDir, "module_2a.exe"),
@@ -329,6 +333,7 @@ namespace BinaryShield.Module2B
             steps["module_2a"] = c2a;
             if (c2a != 0)
             {
+                if (c2a == -2) throw new Fail(75, "2A 超时。\n" + Tail(output));
                 // 2A 的输入类错误原样传出；其余视为内部步骤失败。
                 if (c2a == 64 || c2a == 65 || c2a == 66 || c2a == 73) throw new Fail(c2a, "2A 失败:\n" + Tail(output));
                 throw new Fail(70, "2A 失败（退出码 " + c2a + "）:\n" + Tail(output));
@@ -337,6 +342,7 @@ namespace BinaryShield.Module2B
             int cOb = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out output);
             steps["obfuscar"] = cOb;
             WriteText(obfLog, output);
+            if (cOb == -2) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
             if (cOb != 0) throw new Fail(75, "Obfuscar 失败（退出码 " + cOb + "），日志: " + obfLog);
             if (!File.Exists(Path.Combine(workProt, targetName)))
                 throw new Fail(75, "Obfuscar 返回 0，但没有生成 protected\\" + targetName);
@@ -355,6 +361,7 @@ namespace BinaryShield.Module2B
             // 复核（第 8 节 n1–n6）：再次用 1A 读取保护后的程序。
             int c1aProt = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(protTarget) + " " + Quote(manifestProt), workDir, true, out output);
+            if (c1aProt == -2) throw new Fail(75, "复核时 1A 超时（保护后的程序）。\n" + Tail(output));
             IDictionary inM = ReadJsonDict(manifest);
             IDictionary outM = c1aProt == 0 ? TryReadJsonDict(manifestProt) : null;
 
@@ -459,6 +466,10 @@ namespace BinaryShield.Module2B
             CheckFiles(binDir, DirRequiredTools);
             if (Directory.GetFiles(inputDir, "*.dll").Length == 0)
                 throw new Fail(65, "输入目录顶层没有 *.dll: " + inputDir);
+            // 自包含发布不受支持（spec 17.1，决定 N-S1）：在创建 --out 与运行 2A 之前拒绝。
+            string scMarker = FindSelfContainedMarker(inputDir);
+            if (scMarker != null)
+                throw new Fail(65, "输入目录是自包含发布（" + scMarker + " 含 includedFrameworks），不受支持。请改用框架依赖发布（dotnet publish，不加 --self-contained）后再保护。");
 
             Dictionary<string, object> steps = new Dictionary<string, object>(StringComparer.Ordinal);
             List<object> checks = new List<object>();
@@ -482,6 +493,19 @@ namespace BinaryShield.Module2B
             RemoveWork(outPath, keepWork);   // 决定 2：成功后删除 out\work（--keep-work 时保留）
             Console.WriteLine("完成: " + Path.Combine(outPath, "protected"));
             return 0;
+        }
+
+        // 自包含发布的 runtimeconfig.json 在 runtimeOptions 中含 includedFrameworks（框架依赖发布含 frameworks）。
+        // 返回第一个含该键的文件名；没有则返回 null。
+        private static string FindSelfContainedMarker(string dir)
+        {
+            foreach (string f in Directory.GetFiles(dir, "*.runtimeconfig.json"))
+            {
+                IDictionary root = TryReadJsonDict(f);
+                IDictionary opts = root == null ? null : AsDict(Get(root, "runtimeOptions"));
+                if (opts != null && opts.Contains("includedFrameworks")) return Path.GetFileName(f);
+            }
+            return null;
         }
 
         // 16.4 的第 2–11 步。返回 0 或 3（复核有 FAIL）；其它失败以 Fail 抛出。
@@ -539,6 +563,7 @@ namespace BinaryShield.Module2B
                 string json = Path.Combine(manIn, name + ".json");
                 string out6;
                 int c6 = RunTool(module1a, Quote(Path.Combine(inDir, name)) + " " + Quote(json), workDir, true, out out6);
+                if (c6 == -2) throw new Fail(75, "1A 超时（分析工作副本中的 " + name + "）。\n" + Tail(out6));
                 if (c6 != 0) throw new Fail(70, "1A 分析工作副本中的 " + name + " 失败（退出码 " + c6 + "）:\n" + Tail(out6));
                 inMan[name] = ReadJsonDict(json);
             }
@@ -547,6 +572,7 @@ namespace BinaryShield.Module2B
             string out7;
             int c7 = RunTool(module2a, Quote(inDir) + " " + Quote(cfg) + exArgs, workDir, true, out out7);
             steps["module_2a"] = c7;
+            if (c7 == -2) throw new Fail(75, "2A（工作副本）超时。\n" + Tail(out7));
             if (c7 != 0) throw new Fail(70, "2A（工作副本）失败（退出码 " + c7 + "）:\n" + Tail(out7));
             if (!SameNames(lst.Included, ParseDirListing(out7).Included))
                 throw new Fail(70, "第 2 步与第 7 步的纳入列表不一致，拒绝继续。");
@@ -557,6 +583,7 @@ namespace BinaryShield.Module2B
             int c8 = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out out8);
             steps["obfuscar"] = c8;
             WriteText(obfLog, out8);
+            if (c8 == -2) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
             if (c8 != 0) throw new Fail(75, "Obfuscar 失败（退出码 " + c8 + "），日志: " + obfLog);
             foreach (string name in lst.Included)
             {
@@ -583,6 +610,7 @@ namespace BinaryShield.Module2B
                 string json = Path.Combine(manOut, name + ".json");
                 string out10;
                 int c10 = RunTool(module1a, Quote(Path.Combine(protDir, name)) + " " + Quote(json), workDir, true, out out10);
+                if (c10 == -2) throw new Fail(75, "复核时 1A 超时（" + name + "）。\n" + Tail(out10));
                 outMan[name] = c10 == 0 ? TryReadJsonDict(json) : null;
             }
             Dictionary<string, string> protSha = HashTree(protDir);
@@ -713,6 +741,7 @@ namespace BinaryShield.Module2B
             {
                 string output;
                 int c = RunTool(module2a, Quote(inputDir) + " " + Quote(Path.Combine(tmp, "obf.xml")) + exArgs, tmp, true, out output);
+                if (c == -2) throw new Fail(75, "2A 超时（列出输入目录）。\n" + Tail(output));
                 if (c == 65) throw new Fail(65, "没有任何 .NET 8 DLL 可以保护（2A 退出码 65）:\n" + Tail(output));
                 if (c == 64 || c == 66 || c == 73) throw new Fail(c, "2A 失败:\n" + Tail(output));
                 if (c == 75)
@@ -923,6 +952,18 @@ namespace BinaryShield.Module2B
 
         // --- 进程 ---
 
+        // 默认 10 分钟。BS_TOOL_TIMEOUT_MS（毫秒）只供测试缩短超时；未设置或不是正整数时用默认值。
+        private static int ReadToolTimeoutMs()
+        {
+            const int defaultMs = 10 * 60 * 1000;
+            string raw = Environment.GetEnvironmentVariable("BS_TOOL_TIMEOUT_MS");
+            if (string.IsNullOrEmpty(raw)) return defaultMs;
+            int ms;
+            if (int.TryParse(raw, out ms) && ms > 0) return ms;
+            Console.Error.WriteLine("WARN: BS_TOOL_TIMEOUT_MS 不是正整数，使用默认的 10 分钟: " + raw);
+            return defaultMs;
+        }
+
         // 返回子进程退出码；超时返回 -2；无法启动返回 -1（原因写入 output）。
         // capture = true 时收集子进程输出（写日志用）；false 时输出直接显示在终端。
         private static int RunTool(string exe, string arguments, string workDir, bool capture, out string output)
@@ -969,6 +1010,7 @@ namespace BinaryShield.Module2B
                         KillTree(p);
                         DrainAsyncOutput(p);
                         lock (log) output = log.ToString();
+                        output += "超时：" + Path.GetFileName(exe) + " 超过 " + ToolTimeoutMs + " 毫秒，已结束进程树。" + Environment.NewLine;
                         return -2;
                     }
 

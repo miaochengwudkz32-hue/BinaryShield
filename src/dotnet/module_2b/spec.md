@@ -112,7 +112,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 6. 创建 `out\work\in\`，把原输入及同目录的 `*.dll`、`*.deps.json`、`*.runtimeconfig.json` 复制进去。原文件不动（N1）。`*.runtimeconfig.json` 缺失时 `dotnet <程序>.dll` 无法启动，所以必须复制（这是编写基准时发现的遗漏）。
 7. 在副本上运行 `module_1a.exe out\work\in\<name> out\work\manifest.json`。非 0 → 70。
 8. 运行 `module_2a.exe out\work\manifest.json out\work\obf.xml`。退出码 64、65、66、73 照传；其他非 0 → 70。
-9. 运行 `dotnet <GlobalTools.dll> out\work\obf.xml`，日志写到 `out\work\obfuscar.log`，超时 10 分钟。非 0、超时、或无法启动 `dotnet` → 75。
+9. 运行 `dotnet <GlobalTools.dll> out\work\obf.xml`，日志写到 `out\work\obfuscar.log`，超时 10 分钟（测试可用环境变量 `BS_TOOL_TIMEOUT_MS` 缩短，见 17.2）。非 0、超时、或无法启动 `dotnet` → 75。
 10. 把 `out\work\protected\*` 复制到 `out\protected\`。再从原输入目录按 `CopyDependencies` 的规则复制依赖（子目录、原生库、`.config`、`*.deps.json`、`*.runtimeconfig.json`），跳过主程序名，与 1C 相同（N2）。不复制 `*.pdb`（决定 3）。
 11. 在 `out\protected\<name>` 上运行 `module_1a.exe`，输出 `out\work\manifest-protected.json`，用于第 8 节的复核。
 12. 执行第 8 节的复核，写 `out\bs-report.json`。
@@ -126,13 +126,13 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 | 2 | ConfuserEx2 版本不符（`Confuser.Core.dll` 的 SHA256 与 1.6.0 不符） | 1C 的 2，原样传出 |
 | 3 | 复核有 FAIL | 1C 的 3，或 2B 的第 8 节检查 |
 | 64 | 用法错误；`--out` 非空或与输入重叠；缺少路由所需的参数 | 2B；1C 的 64 原样传出 |
-| 65 | 输入不是托管程序；目标框架不受支持 | 2B；1C 的 65 原样传出；2A 的 65 原样传出 |
+| 65 | 输入不是托管程序；目标框架不受支持；目录输入是自包含发布（顶层 `*.runtimeconfig.json` 含 `includedFrameworks`，决定 N-S1，2026-12-23 实现） | 2B；1C 的 65 原样传出；2A 的 65 原样传出 |
 | 66 | 输入不存在；`--bin-dir` 缺少必需文件；`--confuser` 或 `--obfuscar` 文件不存在 | 2B；1C 的 66 原样传出 |
 | 70 | 内部步骤失败（1A、2A 的非工具错误；清单无法读取） | 2B；1C 的 70 且其 `steps` 中 `module_1a`/`module_1b` 失败 |
 | 73 | 无法写入输出 | 2B；1C 的 73 原样传出；2A 的 73 原样传出 |
-| 75 | **外部工具失败**：ConfuserEx2 或 Obfuscar 无法运行、超时、或返回非 0 | 2B；1C 的 70 且 `steps.confuser.exit` 非 0 时映射为 75 |
+| 75 | **外部工具失败**：ConfuserEx2 或 Obfuscar 无法运行、超时、或返回非 0；1A、2A 超时（决定 N-T2，2026-12-23 实现） | 2B；1C 的 70 且 `steps.confuser.exit` 非 0 时映射为 75 |
 
-退出码 2 与 75 的区别：2 是路径或版本问题（我们可以判断），75 是工具运行失败（需要查看日志）。
+退出码 2 与 75 的区别：2 是路径或版本问题（我们可以判断），75 是工具运行失败（需要查看日志）。超时由 `RunTool` 的返回值 -2 判断，不按退出码判断；目录模式中 2A 的退出码 75 仍按 D2 映射为 70（见第 16 节）。
 
 ## 8. 复核
 
@@ -199,7 +199,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 - **1A 对没有 `TargetFrameworkAttribute` 的程序集，`targetFramework` 回退为运行时版本**（如 `v4.0.30319`）。2B 把它当作不受支持的框架，以 65 拒绝（基准 R17）。VS 构建的 .NET Framework 程序都带该属性，不受影响。`tests/test_files/sample.dll` 由 csc 编译、没有该属性，所以 FX 基准样本改为生成带 `.NETFramework,Version=v4.7` 属性的程序集。
 - **F2、F3 已在本机用真实 ConfuserEx2 1.6.0 验证。** F3 的输入是一个 .NET Framework 程序集，它引用的 DLL 没有放进输入目录，ConfuserEx2 因此报 `Could not resolve assembly`；1C 返回 70，2B 映射为 75。映射规则：先看 1A、1B 是否成功（`NotRun()` 的退出码是 -1），再看 ConfuserEx2 步骤的退出码。
 - **FX 路由的 `checks` 沿用 1C 报告的条目。** 字段为 `id`、`name`、`status`、`detail`，已在 F2 中核对。
-- **超时与进程树结束（`KillTree`）没有自动化测试**，与 1A–1C 相同。
+- **超时与进程树结束（`KillTree`）：单文件路线的 1A、2A、Obfuscar 超时有自动化测试（组 T，见 17.2）。** 没有测试的部分：目录模式的超时（同一套映射，但没有直接测试）；默认 10 分钟（测试只能用 `BS_TOOL_TIMEOUT_MS` 缩短）；工具无法启动（-1）的分支；`taskkill` 失败后的 `Kill()` 回退分支；1C 的超时（仍映射为 70，N-T2 不包括 1C，待定）。同目录其它 DLL 的 1A 预检（只用于警告，`WarnOtherManagedDlls`）超时时只被忽略，不影响退出码（待定）。
 - **`analyze` 不带输出文件时，JSON 直接打印到终端**：2026-12-21 起由基准 R18 覆盖（退出码 0，标准输出为可解析的 JSON，含 .NET Framework 目标）。
 
 ## 13. 确认时的修正（2026-11-20）
@@ -375,46 +375,49 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
   - “不存在”类检查（如“`out\work` 已删除”“无 pdb”）只在退出码为 0 时判定。在旧代码上的红色运行中发现：运行提前失败时，这些检查会误判为 PASS。
 - **未做：** DV 的 UI 运行（`run_test.ps1` 会移动鼠标）按用户要求未运行。
 
-## 17. 测试规范草稿（待确认，2026-12-22）
+## 17. 测试规范（已确认，2026-12-22）
 
-> 本节是草稿。按 CLAUDE.md 的流程，规范确认后才写基准脚本和代码改动。两项都是 12 节列出的未覆盖项。
+> 2026-12-22 已确认：N-S1 选项 C；N-T1 至 N-T3 按推荐。基准脚本已写（见各小节的“基准”），功能代码未写。两项都是 12 节列出的未覆盖项。
 
-### 17.1 自包含发布（草稿）
+### 17.1 自包含发布
 
 - **问题。** 16 节的目录模式把输入目录里的每个顶层 DLL 当作 .NET 8 托管程序集：对每个 DLL 运行 1A，再由 2A 把它们写进同一个 `obf.xml`。自包含发布的目录里带着整套 .NET 运行时。`tests\dotnet8_avalonia\out\linux\build`（2026-12-22 的 linux-x64 自包含发布）共 214 个文件、193 个 DLL：165 个是 `System.*` / `Microsoft.*`，另有 `mscorlib.dll`、`netstandard.dll`、`WindowsBase.dll`，其余 25 个是应用、Avalonia、SkiaSharp 等。运行时程序集被 Obfuscar 改名后，运行时可能无法启动。现有基准没有覆盖这种输入。
-- **识别依据。** 这份发布的 `ListDemo.runtimeconfig.json` 含 `includedFrameworks`（`Microsoft.NETCore.App` 8.0.33）。实现前要核实框架依赖发布不含这个字段。
-- **待决定（N-S1）：自包含输入怎么处理。**
-  - **选项 C（推荐）：拒绝。** 发现 `includedFrameworks` 时以 65 退出，提示“自包含发布不受支持，请用框架依赖发布”，不写输出。理由：linux_package 规范的决定 L1 已定为框架依赖发布（目标程序在 Linux 上依赖已安装的 .NET 8 运行时）。目前没有自包含的需求依据，拒绝最安全。
-  - **选项 B：支持。** 排除运行时程序集，只保护应用程序集和 NuGet 程序集（Avalonia 等，沿用 Avalonia 规则）。排除依据实现时确定（例如 deps.json 中 `Microsoft.NETCore.App` 的条目，或固定名单）。需要下面的附加验收。
-  - **选项 A：不改。** 2A 处理全部 DLL。会改动运行时程序集，不可接受，只为说明而列出。
+- **识别依据。** 这份发布的 `ListDemo.runtimeconfig.json` 含 `includedFrameworks`（`Microsoft.NETCore.App` 8.0.33）。实现前要核实框架依赖发布不含这个字段（基准 S0 已检查）。
+- **决定（N-S1，2026-12-22）：选项 C，拒绝。** 发现 `includedFrameworks` 时以 65 退出，提示“自包含发布不受支持，请用框架依赖发布”，不写输出。理由：linux_package 规范的决定 L1 已定为框架依赖发布（目标程序在 Linux 上依赖已安装的 .NET 8 运行时）。目前没有自包含的需求依据，拒绝最安全。**已实现（2026-12-23）：** 组 S 5/5 PASS（S0–S4，退出码 0）。S2 能通过，是因为 `--out` 在路由和创建目录之前就被拒绝。
+  - 选项 B（支持，排除运行时程序集，需附加验收 B1–B6）和选项 A（不改，2A 处理全部 DLL，会改动运行时程序集）未采用。B1–B6 保留在下面作为记录。
 - **验收（选项 C）：**
   - S1：退出码 65，标准错误包含原因。
   - S2：`--out` 目录不生成。
   - S3：输入目录的 SHA256 清单前后不变。
   - S4：框架依赖发布的既有基准仍通过（DV 组；linux_package 基准）。
-- **验收（选项 B，附加）：**
+- **基准：** `tests\benchmarks\test_module_2b_selfcontained.ps1`，组 S（S0 前置条件，S1–S3，S4 回归）。
+- **未纳入。** 单个 `.dll` 作为输入、且它位于自包含目录中。N-S1 没有规定这种输入。单文件路线只改主 DLL，其余文件原样复制，所以是否也拒绝需要另行决定。
+- **验收（选项 B，未采用，记录）：**
   - B1：退出码 0。
   - B2：所有运行时程序集与输入逐字节相同（SHA256 清单）。
   - B3：应用程序集通过 n1–n8 复核。
   - B4：UI 运行（`ui_test.ps1`，需解锁桌面，会移动鼠标）plain 与 protected 各 10/10。
   - B5：输出中没有 `*.pdb`（16.13）。
   - B6：记录 Obfuscar 步骤耗时。若触发 10 分钟工具超时，按 17.2 处理。
-- **风险。** 193 个程序集的 Obfuscar 耗时未测（16.10 也说明耗时未知），可能触发 10 分钟的工具超时。
+- **风险。** 193 个程序集的 Obfuscar 耗时未测（16.10 也说明耗时未知），可能触发 10 分钟的工具超时。这一风险只适用于选项 B；选项 C 下不运行 Obfuscar。
 
-### 17.2 超时与进程树结束（草稿）
+### 17.2 超时与进程树结束
 
 - **问题。** `RunTool` 的超时分支（返回 -2）、`KillTree`（先 `taskkill /T /F /PID`，失败再 `Kill()`）、`DrainAsyncOutput`（5 秒上限）没有自动测试（12 节）。超时常量 `ToolTimeoutMs = 10 * 60 * 1000` 是 `const`（`src/dotnet/module_2b/Program.cs:47`），测试无法缩短它。
-- **前置改动（待确认，N-T1）。** 增加测试用环境变量 `BS_TOOL_TIMEOUT_MS`：未设置时仍为 10 分钟，设置后用于 `RunTool`。这是代码改动，确认后再做。
-- **测试替身。** 用 `--bin-dir` 指向临时目录：复制真实工具，只替换要挂起的那个（1A 或 2A）。`--obfuscar` 指向一个挂起的小程序集，由 `dotnet` 运行。替身启动一个子进程（孙进程），把它的 PID 写入文件，然后不退出。
-- **用例（草稿）。**
-  - T1：Obfuscar 超时：退出码 75；耗时不超过超时加 10 秒（`KillTree` 与 `DrainAsyncOutput` 各最多 5 秒）；日志写明超时。
+- **决定（N-T1，2026-12-22）：测试用环境变量 `BS_TOOL_TIMEOUT_MS`。** 未设置时仍为 10 分钟，设置后用于 `RunTool`。已实现（2026-12-23）。
+- **测试替身。** 用 `--bin-dir` 指向临时目录：复制真实工具，只替换要挂起的那个（1A 或 2A）。`--obfuscar` 指向一个挂起的小程序集，由 `dotnet` 运行。替身启动一个子进程（孙进程），把它的 PID 写入文件，然后不退出。1A 的第二次调用（.NET 8 路线的 1A 步骤）用代理程序测试：路由调用运行真实的 1A，只有参数含 `manifest` 时才挂起。
+- **用例。**
+  - T1：Obfuscar 超时：退出码 75；耗时不超过超时加 10 秒（`KillTree` 与 `DrainAsyncOutput` 各最多 5 秒），基准再加 1 秒启动余量；日志写明超时。
   - T2：T1 之后，孙进程的 PID 已不存在。
-  - T3：1A 超时（单文件路线）：退出码 70，按现有代码（见 N-T2）。
-  - T4：2A 超时：退出码 70，按现有代码（见 N-T2）。
-  - T5：T1–T4 之后，输出目录没有成功结果；`out\work` 按 16.13 保留供排查（实现前核实写出时机）。
+  - T3：1A 超时（路由调用，即单文件路线的第一次调用）：退出码 75（见 N-T2）。
+  - T3b：1A 超时（.NET 8 路线的 1A 步骤，即第二次调用）：退出码 75（见 N-T2）。
+  - T4：2A 超时：退出码 75（见 N-T2）。
+  - T5：T1、T3、T3b、T4 之后，输出目录没有成功结果；`out\work` 按 16.13 保留供排查（T3 例外，见下方状态）。代码核实：只有成功时才删除 `out\work`。
   - T6：`--obfuscar` 文件不存在：退出码 66（已有行为，回归）。
   - 不作为必过项：工具无法启动（退出码 -1，应为 75），以及 `taskkill` 失败后 `Kill()` 的回退分支。两者难以稳定触发，记为风险。
-- **待决定。**
-  - **N-T2：1A、2A 超时映射为哪个退出码。** 按现有代码，超时（-2）→ 70。但 7 节写的 75 是“外部工具失败：ConfuserEx2 或 Obfuscar 无法运行、超时”，70 是“内部步骤失败（非工具错误）”。建议：超时统一为 75。需要改代码，待确认。
-  - **N-T3：超时测试是否加入基准。** 建议加为 `test_module_2b.ps1` 的新组 T（T1–T6），时长由环境变量控制。
+- **决定。**
+  - **N-T2（2026-12-22）：1A、2A 超时映射为 75。** 按现有代码，超时（-2）→ 70。7 节写的 75 是“外部工具失败：ConfuserEx2 或 Obfuscar 无法运行、超时”，70 是“内部步骤失败（非工具错误）”。超时统一为 75（已于 2026-12-23 实现）。实现时要按 `RunTool` 的返回值 -2 判断超时，不能按退出码 75 判断：目录模式中 2A 的退出码 75 表示某个 DLL 的 1A 失败，按 D2 映射为 70。
+  - **N-T3（2026-12-22）：超时测试加入基准。** 组 T（T1–T6，另有 T3b）在 `test_module_2b.ps1` 中，时长由环境变量控制（3000 ms）。
+- **基准：** `tests\benchmarks\test_module_2b.ps1` 组 T。每次 bs 运行有 60 秒看门狗：未实现时 10 分钟超时不生效，看门狗会结束运行并判 FAIL。
 - **风险。** `taskkill` 只在 Windows 可用，与方案 A 一致。5 秒上限是否足够，要在测试中观察。
+- **状态（2026-12-23）：已实现，组 T 7/7 PASS**（`test_module_2b.ps1`，退出码 0）。T1 耗时 3.5 秒（上限 14 秒），T3、T3b、T4 各 3.4 秒（超时 3 秒加结束进程树），5 秒上限在这次运行中足够。T1、T3、T3b、T4 的孙进程运行结束后都已不存在。**T5 的修正（2026-12-23）：** 原 T5 要求 T3 的输出目录有 `out\work`，但 T3 在路由调用时就超时，代码从不创建它。修正后，T3 只检查没有已发布的 DLL，其余三项（T1、T3b、T4）仍要求 `out\work`。这是对已确认基准的一处修改，理由如上。

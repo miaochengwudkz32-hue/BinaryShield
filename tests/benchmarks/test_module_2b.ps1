@@ -8,6 +8,10 @@
 #   Group F  .NET Framework route: a full run with ConfuserEx2 1.6.0 (F2), a ConfuserEx2 failure mapped
 #            to 75 (F3), and the pass-through of 1C's refusal (F1). ConfuserEx2 comes from -ConfuserCli
 #            (default tools\ConfuserEx-1.6.0\Confuser.CLI.exe); if it is missing, F2 and F3 print NOT RUN.
+#   Group T  timeouts and process-tree kill (spec 17.2; N-T1 to N-T3). BS_TOOL_TIMEOUT_MS = 3000 ms for this group.
+#            T1 Obfuscar hangs -> 75 in time, log says timeout; T2 grandchild gone; T3 1A hangs (routing call) -> 75;
+#            T3b 1A hangs (.NET 8 step call) -> 75; T4 2A hangs -> 75; T5 nothing published, out\work kept;
+#            T6 missing --obfuscar still 66. Every bs run in T has a 60 s watchdog (a red run ends quickly).
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File test_module_2b.ps1 -ObfuscarDll <path>\tools\net8.0\any\GlobalTools.dll
@@ -430,10 +434,284 @@ if (Test-Path -LiteralPath $ConfuserCli) {
     NotRun "F" "F3 .NET Framework route: ConfuserEx2 failure maps to 75" ("ConfuserEx2 not found at " + $ConfuserCli)
 }
 
+# ---------- Group T: timeouts and process-tree kill (spec 17.2; N-T1 to N-T3) ----------
+# Fakes, built here in $fx:
+#   hang.exe   (.NET Framework) stands in for a stuck tool. It starts a grandchild (ping, which runs for 10 minutes)
+#              and waits forever. It writes three lines to BS_FAKE_PIDFILE: its PID, its start time (FileTime, UTC)
+#              and the grandchild's PID.
+#   proxy.exe  stands in for module_1a.exe. The routing call runs the real 1A (module_1a_real.exe, same folder).
+#              The second call, the .NET 8 route's 1A step, has "manifest" in its arguments and hangs like hang.exe.
+#   GlobalTools.dll (.NET 8) stands in for Obfuscar. bs runs it as "dotnet GlobalTools.dll <obf.xml>"; it hangs.
+# BS_TOOL_TIMEOUT_MS is 3000 ms for this group only (N-T1). Unset, bs keeps its 10-minute timeout.
+# Every bs run here has a watchdog ($tWatchdogMs): if bs.exe is still alive after that, the benchmark kills its
+# tree and the check fails. Without the feature the timeout is ignored, so the watchdog is what ends a red run.
+$hangCs = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        long started = DateTime.UtcNow.ToFileTimeUtc();
+        ProcessStartInfo psi = new ProcessStartInfo("ping", "-n 600 127.0.0.1");
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        Process child = Process.Start(psi);
+        string file = Environment.GetEnvironmentVariable("BS_FAKE_PIDFILE");
+        if (!string.IsNullOrEmpty(file))
+        {
+            File.WriteAllText(file, Process.GetCurrentProcess().Id + "\r\n" + started + "\r\n" + child.Id + "\r\n");
+        }
+        Thread.Sleep(Timeout.Infinite);
+        return 0;
+    }
+}
+'@
+$proxyCs = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        string joined = string.Join(" ", args);
+        if (joined.IndexOf("manifest", StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            string line = "";
+            foreach (string a in args) { line += "\"" + a + "\" "; }
+            ProcessStartInfo real = new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "module_1a_real.exe"), line.Trim());
+            real.UseShellExecute = false;
+            using (Process p = Process.Start(real))
+            {
+                p.WaitForExit();
+                return p.ExitCode;
+            }
+        }
+        long started = DateTime.UtcNow.ToFileTimeUtc();
+        ProcessStartInfo psi = new ProcessStartInfo("ping", "-n 600 127.0.0.1");
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        Process child = Process.Start(psi);
+        string file = Environment.GetEnvironmentVariable("BS_FAKE_PIDFILE");
+        if (!string.IsNullOrEmpty(file))
+        {
+            File.WriteAllText(file, Process.GetCurrentProcess().Id + "\r\n" + started + "\r\n" + child.Id + "\r\n");
+        }
+        Thread.Sleep(Timeout.Infinite);
+        return 0;
+    }
+}
+'@
+$fakeObfProj = @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GlobalTools</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+</Project>
+'@
+$fxHang = Join-Path $fx "hang"
+New-Item -ItemType Directory -Force -Path $fxHang | Out-Null
+$hangSrc = Join-Path $fxHang "hang.cs"
+$proxySrc = Join-Path $fxHang "proxy.cs"
+[IO.File]::WriteAllText($hangSrc, $hangCs, $utf8NoBom)
+[IO.File]::WriteAllText($proxySrc, $proxyCs, $utf8NoBom)
+$hangExe = Join-Path $fxHang "hang.exe"
+$proxyExe = Join-Path $fxHang "proxy.exe"
+$ErrorActionPreference = "Continue"
+$hangBuild = (& $csc /nologo /target:exe ("/out:" + $hangExe) $hangSrc 2>&1 | Out-String)
+$hangCode = $LASTEXITCODE
+$proxyBuild = (& $csc /nologo /target:exe ("/out:" + $proxyExe) $proxySrc 2>&1 | Out-String)
+$proxyCode = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($hangCode -ne 0 -or $proxyCode -ne 0 -or -not (Test-Path -LiteralPath $proxyExe)) {
+    Write-Host "[csc failed] $hangBuild $proxyBuild" -ForegroundColor Red
+    exit 2
+}
+$fxObf = Join-Path $fx "fakeobf"
+New-Item -ItemType Directory -Force -Path $fxObf | Out-Null
+[IO.File]::WriteAllText((Join-Path $fxObf "FakeObf.csproj"), $fakeObfProj, $utf8NoBom)
+[IO.File]::WriteAllText((Join-Path $fxObf "Program.cs"), $hangCs, $utf8NoBom)
+$fakeObfOut = Join-Path $fx "fakeobf_out"
+$ErrorActionPreference = "Continue"
+$obfBuild = (& dotnet build (Join-Path $fxObf "FakeObf.csproj") -c Release -o $fakeObfOut --nologo 2>&1 | Out-String)
+$obfBuildCode = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+$fakeObfDll = Join-Path $fakeObfOut "GlobalTools.dll"
+if ($obfBuildCode -ne 0 -or -not (Test-Path -LiteralPath $fakeObfDll)) {
+    Write-Host "[fixture build failed] fake Obfuscar" -ForegroundColor Red
+    $obfBuild
+    exit 2
+}
+
+# Copies of the flat tool folder, each with one child replaced.
+$tRoot     = Join-Path $work "T"
+New-Item -ItemType Directory -Force -Path $tRoot | Out-Null
+$bin1a     = Join-Path $tRoot "bin_1a"        # module_1a.exe = hang.exe (the routing call hangs)
+$bin1aStep = Join-Path $tRoot "bin_1a_step"   # module_1a.exe = proxy.exe; the real 1A is kept as module_1a_real.exe
+$bin2a     = Join-Path $tRoot "bin_2a"        # module_2a.exe = hang.exe
+Copy-Item -LiteralPath $dist -Destination $bin1a -Recurse
+Copy-Item -LiteralPath $dist -Destination $bin1aStep -Recurse
+Copy-Item -LiteralPath $dist -Destination $bin2a -Recurse
+Copy-Item -LiteralPath $hangExe -Destination (Join-Path $bin1a "module_1a.exe") -Force
+Copy-Item -LiteralPath (Join-Path $dist "module_1a.exe") -Destination (Join-Path $bin1aStep "module_1a_real.exe") -Force
+Copy-Item -LiteralPath $proxyExe -Destination (Join-Path $bin1aStep "module_1a.exe") -Force
+Copy-Item -LiteralPath $hangExe -Destination (Join-Path $bin2a "module_2a.exe") -Force
+
+$tTimeoutMs  = 3000
+$tLimitSec   = $tTimeoutMs / 1000 + 11     # timeout + 10 s (KillTree and DrainAsyncOutput, 5 s each) + 1 s start-up
+$tWatchdogMs = 60000
+$timeoutPat  = '(' + [regex]::Unescape('\u8d85\u65f6') + '|\\u8d85\\u65f6|timeout|timed out)'   # the Chinese word for timeout, as text or as a JSON escape
+$tGrand      = New-Object System.Collections.ArrayList   # grandchild PIDs; any still alive at the end are stopped
+
+function Quote-Arg([string]$a) {
+    if ($a -eq "" -or $a -match '[\s"]') { return '"' + ($a -replace '"', '\"') + '"' }
+    return $a
+}
+function Stop-Tree([int]$procId) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & taskkill /T /F /PID $procId 2>&1 | Out-Null
+    $ErrorActionPreference = $prev
+}
+# Runs $exe under a watchdog. Code is -999 when the watchdog had to kill the process tree.
+function Invoke-Bounded([string]$exe, [string[]]$argList, [int]$watchdogMs) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = (@($argList | ForEach-Object { Quote-Arg $_ }) -join " ")
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    [void]$p.Start()
+    $p.StandardInput.Close()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $killed = $false
+    if (-not $p.WaitForExit($watchdogMs)) {
+        $killed = $true
+        Stop-Tree $p.Id
+        [void]$p.WaitForExit(10000)
+    }
+    [void]$outTask.Wait(10000)
+    [void]$errTask.Wait(10000)
+    $text = ""
+    if ($outTask.IsCompleted) { $text += $outTask.Result }
+    if ($errTask.IsCompleted) { $text += $errTask.Result }
+    $code = -999
+    if (-not $killed) { $code = $p.ExitCode }
+    return [pscustomobject]@{ Code = $code; Out = $text; Killed = $killed; EndUtc = [DateTime]::UtcNow }
+}
+function Get-FakeInfo([string]$file) {
+    # The hang fake's three lines (PID, start time, grandchild PID); $null if the fake never started.
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    $lines = @(Get-Content -LiteralPath $file -Encoding ASCII)
+    if ($lines.Count -lt 3) { return $null }
+    return [pscustomobject]@{ Pid = [int]$lines[0]; Start = [DateTime]::FromFileTimeUtc([long]$lines[1]); Grand = [int]$lines[2] }
+}
+function Get-HangResult($r, [string]$pidFile) {
+    # Seconds from the fake's start to bs.exe's exit (-1 if the fake never started), and what the fake wrote.
+    $f = Get-FakeInfo $pidFile
+    $since = -1.0
+    if ($f) { $since = ($r.EndUtc - $f.Start).TotalSeconds; [void]$tGrand.Add($f.Grand) }
+    return [pscustomobject]@{ Fake = $f; Since = $since }
+}
+function Test-PingAlive([int]$procId) {
+    $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+    return [bool]($proc -and ($proc.ProcessName -eq "PING"))
+}
+function Wait-PingGone([int]$procId, [int]$ms) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ((Test-PingAlive $procId) -and ($sw.ElapsedMilliseconds -lt $ms)) { Start-Sleep -Milliseconds 100 }
+    return (-not (Test-PingAlive $procId))
+}
+
+$env:BS_TOOL_TIMEOUT_MS = [string]$tTimeoutMs
+try {
+    # T1: Obfuscar hangs. bs must end with 75 within the limit, and its log must say that the step timed out.
+    $t1Pid = Join-Path $tRoot "t1.pid"
+    $t1Out = Join-Path $tRoot "t1_out"
+    $env:BS_FAKE_PIDFILE = $t1Pid
+    $r1 = Invoke-Bounded $bs @("protect", $dll8, "--out", $t1Out, "--bin-dir", $dist, "--obfuscar", $fakeObfDll) $tWatchdogMs
+    $h1 = Get-HangResult $r1 $t1Pid
+    $t1Text = [string]$r1.Out
+    foreach ($tf in @((Join-Path $t1Out "bs-report.json"), (Join-Path $t1Out "work\obfuscar.log"))) {
+        if (Test-Path -LiteralPath $tf) { $t1Text += "`n" + (Get-Content -LiteralPath $tf -Raw -Encoding UTF8) }
+    }
+    $t1Ok = ($null -ne $h1.Fake) -and (-not $r1.Killed) -and ($r1.Code -eq 75) -and ($h1.Since -le $tLimitSec) -and ($t1Text -match $timeoutPat)
+    Check "T" "T1 Obfuscar hangs: exit 75, within the time limit, log says timeout (N-T1, N-T2)" $t1Ok ("exit " + $r1.Code + ", " + [math]::Round($h1.Since, 1) + " s after the fake started, limit " + $tLimitSec + " s")
+
+    # T2: the grandchild that the Obfuscar stand-in started must be gone once bs.exe has exited.
+    $t2Ok = (-not $r1.Killed) -and ($null -ne $h1.Fake) -and (Wait-PingGone $h1.Fake.Grand 5000)
+    Check "T" "T2 after T1: the grandchild (ping) is gone, so the whole process tree was stopped" $t2Ok ""
+
+    # T3: module_1a hangs on the routing call, the first thing bs runs.
+    $t3Pid = Join-Path $tRoot "t3.pid"
+    $t3Out = Join-Path $tRoot "t3_out"
+    $env:BS_FAKE_PIDFILE = $t3Pid
+    $r3 = Invoke-Bounded $bs @("protect", $dll8, "--out", $t3Out, "--bin-dir", $bin1a, "--obfuscar", $fakeObfDll) $tWatchdogMs
+    $h3 = Get-HangResult $r3 $t3Pid
+    $t3Ok = ($null -ne $h3.Fake) -and (-not $r3.Killed) -and ($r3.Code -eq 75) -and ($h3.Since -le $tLimitSec) -and (Wait-PingGone $h3.Fake.Grand 5000)
+    Check "T" "T3 module_1a hangs (routing call): exit 75, within the time limit, grandchild gone (N-T2)" $t3Ok ("exit " + $r3.Code + ", " + [math]::Round($h3.Since, 1) + " s after the fake started")
+
+    # T3b: module_1a hangs on the .NET 8 route's 1A step. The proxy runs the real 1A for the routing call first.
+    $t3bPid = Join-Path $tRoot "t3b.pid"
+    $t3bOut = Join-Path $tRoot "t3b_out"
+    $env:BS_FAKE_PIDFILE = $t3bPid
+    $r3b = Invoke-Bounded $bs @("protect", $dll8, "--out", $t3bOut, "--bin-dir", $bin1aStep, "--obfuscar", $fakeObfDll) $tWatchdogMs
+    $h3b = Get-HangResult $r3b $t3bPid
+    $t3bOk = ($null -ne $h3b.Fake) -and (-not $r3b.Killed) -and ($r3b.Code -eq 75) -and ($h3b.Since -le $tLimitSec) -and (Wait-PingGone $h3b.Fake.Grand 5000)
+    Check "T" "T3b module_1a hangs (.NET 8 step call): exit 75, within the time limit, grandchild gone (N-T2)" $t3bOk ("exit " + $r3b.Code + ", " + [math]::Round($h3b.Since, 1) + " s after the fake started")
+
+    # T4: module_2a hangs (1A has already run for real).
+    $t4Pid = Join-Path $tRoot "t4.pid"
+    $t4Out = Join-Path $tRoot "t4_out"
+    $env:BS_FAKE_PIDFILE = $t4Pid
+    $r4 = Invoke-Bounded $bs @("protect", $dll8, "--out", $t4Out, "--bin-dir", $bin2a, "--obfuscar", $fakeObfDll) $tWatchdogMs
+    $h4 = Get-HangResult $r4 $t4Pid
+    $t4Ok = ($null -ne $h4.Fake) -and (-not $r4.Killed) -and ($r4.Code -eq 75) -and ($h4.Since -le $tLimitSec) -and (Wait-PingGone $h4.Fake.Grand 5000)
+    Check "T" "T4 module_2a hangs: exit 75, within the time limit, grandchild gone (N-T2)" $t4Ok ("exit " + $r4.Code + ", " + [math]::Round($h4.Since, 1) + " s after the fake started")
+
+    # T5: after the hangs nothing is published. out\work is kept for diagnosis (16.13) where the run reached the
+    # work copy. T3 stops in the routing call, before any out folder or work copy exists, so T3 is checked for
+    # "no protected DLL" only.
+    $t5Ok = (-not $r1.Killed) -and (-not $r3.Killed) -and (-not $r3b.Killed) -and (-not $r4.Killed)
+    foreach ($o in @($t1Out, $t3Out, $t3bOut, $t4Out)) {
+        $t5Ok = $t5Ok -and (-not (Test-Path -LiteralPath (Join-Path $o "protected\Sample.dll")))
+    }
+    foreach ($o in @($t1Out, $t3bOut, $t4Out)) {
+        $t5Ok = $t5Ok -and (Test-Path -LiteralPath (Join-Path $o "work"))
+    }
+    $t5Ok = $t5Ok -and (Test-Path -LiteralPath (Join-Path $t1Out "work\obf.xml"))
+    Check "T" "T5 after the hangs: no protected DLL in any out folder; out\work kept where the run got that far (16.13); T1 kept obf.xml" $t5Ok ""
+
+    # T6: regression. A missing --obfuscar file is still refused with 66 while the timeout variable is set.
+    $t6Out = Join-Path $tRoot "t6_out"
+    $x6 = Invoke-Tool $bs @("protect", $dll8, "--out", $t6Out, "--bin-dir", $dist, "--obfuscar", $missingObf)
+    Check "T" "T6 --obfuscar file missing: exit 66, output not created (regression)" (($x6.Code -eq 66) -and (-not (Test-Path -LiteralPath $t6Out))) "exit $($x6.Code)"
+}
+finally {
+    Remove-Item Env:BS_TOOL_TIMEOUT_MS -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_FAKE_PIDFILE -ErrorAction SilentlyContinue
+    foreach ($gp in $tGrand) { if (Test-PingAlive $gp) { Stop-Process -Id $gp -Force -ErrorAction SilentlyContinue } }
+}
+
 # ---------- summary ----------
 Write-Output ""
 Write-Output "---"
-foreach ($g in @("R", "E", "F")) {
+foreach ($g in @("R", "E", "F", "T")) {
     $items = @($results | Where-Object { $_.Group -eq $g })
     $p = @($items | Where-Object { $_.Pass }).Count
     Write-Output ("group {0}: {1} of {2} PASS" -f $g, $p, $items.Count)

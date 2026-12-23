@@ -450,7 +450,7 @@ ret
 - **G02**：未改写方法仍引用的字面量，其 UTF-16 副本保留在元数据堆中（第 12 节已知限制）。
 - **未运行**：D01–D04（Avalonia ComplexDemo，需用户同意才能用 `-RunUi`）；F03（目标程序未收到）。
 - **需重跑**：上面的 D 组 PASS 是在 `BsVm.Runtime.csproj` 加入 `<Optimize>true</Optimize>` 之前得到的。加入后，D 组需要在新运行时上重跑（会动鼠标，需用户同意）。
-- **未做**：STEP 6 自审；STEP 8 交叉审查（DeepSeek 与 Claude Opus）。未提交（需用户确认）。
+- **未做**：STEP 8 中的 Claude（Opus）交叉审查（2026-12-21 起暂不做）。STEP 6 自审与 STEP 8 的 DeepSeek 审查已完成。
 - **未覆盖**：实例方法带参数时的 `ldarg` 索引（夹具只有无参的实例方法 `InstanceField`，`ArgIndex` 的实例方法分支只被 `this` 覆盖）；跨程序集的 `skipVisibility`；fault 处理器；`no.` 前缀；`foreach` 结构体枚举器；Avalonia 目标程序。
 - **两遍法 token 稳定性**：加入新引用与资源后，基准 A15–A17、B 组、I 组都通过，即 pass 2 的 holder token 与 blob 内 token 一致（第 8 步校验同时检查）。
 - **Verify 对 TypeSpecification 不检查名字**：`BlobEncoder.NameOf` 与 `Verify.CheckRef` 对 TypeSpecification 都固定返回空串，所以类型规格的名字和泛型参数个数不被检查。Verify 只检查它是否解析为 TypeSpecification、token 是否在持有者集合内。运行时 `Blob.ResolveRef` 对空名字跳过名字比较（`name.Length != 0`），所以 TypeSpecification 在两侧都没有名字检查。风险低（引用由本程序生成，且 token 由两遍法固定），但它是检查上的缺口，记为已知限制。
