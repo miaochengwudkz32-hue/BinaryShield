@@ -313,6 +313,26 @@ bs.exe protect "C:\path\to\YourApp.exe" --out "C:\path\to\output" --confuser "C:
 
 可选参数 `--bin-dir <目录>` 用于指定工具所在的目录。
 
+**4A 虚拟化（可选，仅 .NET 8）**
+
+`--vm <vm.json>` 会在保护之后再运行 4A（第 16 节），把白名单里的方法改写成虚拟化版本。不给 `--vm` 时，流程与之前完全相同。
+
+vm.json 里的名字必须与最终输出一致，因为 Obfuscar 会改名。所以先保护一次，再用这次的输出生成候选名单：
+
+```bash
+bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\run1" --obfuscar "C:\tools\obfuscar\GlobalTools.dll"
+bs.exe vm-candidates "C:\path\to\run1\protected\YourApp.dll" --out "C:\path\to\cand"
+bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\run2" --obfuscar "C:\tools\obfuscar\GlobalTools.dll" --vm "C:\path\to\cand\vm-candidates.json"
+```
+
+- `cand\vm-candidates.json` 是 vm.json 格式，每行一条规则（精确的类型名和方法名）。它只列出 4A 能处理的方法：编译器生成的名字、Avalonia 类型和泛型类型不列入。`cand\vm-candidates-report.json` 是 4A 的完整报告，不合格的方法带原因码。
+- 把不想虚拟化的行删掉。虚拟化后的程序运行变慢，所以只选需要的方法。然后把这个文件用作 `--vm`。
+- 同一输入两次保护，用户类型和方法的名字相同（已在测试夹具上核对）。编译器生成的 `<PrivateImplementationDetails>{GUID}` 每次不同，所以不列入候选。
+- `--vm` 的每条规则都必须至少匹配一个方法。有一条匹配不到 → 退出码 65，并列出该规则。
+- `--vm` 只用于单文件的 .NET 8 程序。目录输入加 `--vm` → 64；.NET Framework 程序加 `--vm` → 65。
+- 4A 失败或复核 FAIL 时，未虚拟化的保护输出移到 `run2\work\obfuscar-only\`，`run2\protected\` 中不留未虚拟化的程序。成功时 `run2\vm-report.json` 是 4A 的报告。
+- `vm-candidates` 的退出码：0 成功（没有可用方法时打印 WARN）；64 用法错误，或输出目录已存在且非空；65 不是 .NET 8 程序，或 4A 拒绝；66 输入或工具缺失；70 内部错误；73 无法写入；75 超时。
+
 **输出**
 
 - `<输出目录>\protected\`：保护后的文件。
@@ -328,16 +348,18 @@ bs.exe protect "C:\path\to\YourApp.exe" --out "C:\path\to\output" --confuser "C:
 | 0 | 成功 |
 | 2 | ConfuserEx2 版本不符（1C 透传） |
 | 3 | 复核有 FAIL。保护已生成，产物保留供排查 |
-| 64 | 用法错误，输出目录非空或与输入重叠，或缺少所需参数 |
-| 65 | 非托管，或框架不受支持 |
-| 66 | 文件缺失 |
+| 64 | 用法错误，输出目录非空或与输入重叠，缺少所需参数，或目录输入使用了 `--vm` |
+| 65 | 非托管，框架不受支持，或 `--vm` 的规则被 4A 拒绝 |
+| 66 | 文件缺失（包括 `--vm` 指定的 vm.json，或 4A 的运行文件） |
 | 70 | 内部步骤失败（包括 1A 无法分析输入，例如文件损坏） |
 | 73 | 无法写入 |
-| 75 | 外部工具失败（ConfuserEx2 或 Obfuscar 无法运行、超时，或返回非 0） |
+| 75 | 外部工具失败（ConfuserEx2、Obfuscar 或 4A 无法运行、超时，或返回非 0） |
 
 **已验证**（2026-12-21，测试程序）：`analyze` 返回 0；无参数、缺 `--out`、.NET 8 缺 `--obfuscar` 都返回 64；对一个 .NET 8 测试程序执行 `protect` 返回 0，并生成 `protected\` 与 `bs-report.json`，`work\` 按默认删除。.NET Framework 路线由 2B 基准 F2 覆盖。2026-12-21 的基准全部通过：单文件 R/E/F 共 42 项，目录模式共 58 项（DV 的 UI 运行未执行）。
 
-注意：`bs.exe` 目前不调用 3A 和 4A。
+注意：`bs.exe` 目前不调用 3A。4A 只在给出 `--vm` 时调用（见上文和第 16 节）。
+
+**2026-12-23 更新**：`--vm` 与 `vm-candidates` 的基准 `tests\benchmarks\test_module_2b_vm.ps1`：V 11/11、CV 4/4 PASS，退出码 0（不需要 `-RunUi`）。在 WSL Ubuntu（.NET 8.0.34 运行时，非 UI）上运行 Sample 控制台程序的普通版、仅 Obfuscar 版和 `--vm` 版，输出相同。这个发行版没有 ICU，运行时需设置 `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`（只影响运行环境，不影响保护结果）。Avalonia 程序的 `--vm` 版尚未做 UI 测试。
 
 ## 15. 原生 EXE 字符串保护（模块 3A）
 
@@ -406,6 +428,8 @@ module_4a.exe "C:\path\to\YourApp.dll" "C:\path\to\vm.json" "C:\path\to\output" 
 
 白名单中选中的方法只要有一个不合格，整次运行都会被拒绝，不写任何文件（退出码 65）。例如选中了被排除的方法（如调用原生代码的方法），会显示 `1 selected method(s) are not eligible; nothing written`。
 
+白名单的每条规则都必须至少匹配一个方法。只要有一条匹配不到（例如拼错了方法名），即使其他规则能匹配，也会整次拒绝（退出码 65），并在错误输出中列出该条规则。
+
 **输出**
 
 | 文件 | 内容 |
@@ -435,9 +459,11 @@ module_4a.exe "C:\path\to\YourApp.dll" "C:\path\to\vm.json" "C:\path\to\output" 
 - 性能：热循环变慢很多。2026-12-20 测得约 170–220 倍；2026-12-21 一次测得约 723 倍，原因是运行时未优化，已修复（`BsVm.Runtime.csproj` 设 `<Optimize>true</Optimize>`），现约 160–180 倍。剩余开销来自解释器设计，规格不承诺数字。
 - 只处理 .NET 8，不处理原生代码，不做反调试。
 - 没有选中的方法保持原样（IL 明文）。
-- 4A 目前没有接入 `bs.exe`。
+- 4A 已接入 `bs.exe`（`bs.exe protect --vm`，默认关闭，见第 14 节）。`module_4a.exe` 单独运行仍然可用。
 
 **已验证**（2026-12-21，`Fixture` 测试程序）：`Fixture.Primitives.LocalAndArg` 返回 0，并生成上述全部文件；`--report-only` 返回 0，只生成 `vm-report.json`；选中被排除的方法返回 65；白名单为空返回 65；输入不存在返回 66；输出目录不存在返回 73；输入与输出同目录返回 64；无参数返回 64。
+
+**2026-12-23 更新**：新增“每条规则都必须匹配”的检查（拼错的条目 → 65，测试 A19）。不带 `-RunUi` 的基准：PASS 50，FAIL 0，NOT RUN 5（D01–D04 需要 `-RunUi`，F03 需要目标程序），INFO 2。
 
 ## 17. 相关文件
 

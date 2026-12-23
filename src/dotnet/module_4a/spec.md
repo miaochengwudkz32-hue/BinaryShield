@@ -1,6 +1,6 @@
 # Module 4A — .NET 8 IL 虚拟化（方法体改写为自定义解释器）· 规格文档
 
-> 状态：**STEP 4 功能代码完成（2026-12-20），基准无 FAIL（53 项 PASS，0 FAIL，1 NOT RUN：F03）；D 组已于 2026-12-21 用 -RunUi 运行，D01–D04 全部 PASS。** D1–D11 已按推荐确认；D12 留空；D13 (b) 已确认，`CompareTo` 排除。STEP 4 的偏离与结果见第 15 节。**已提交（48a2dd3）；STEP 6 自审完成；STEP 8 DeepSeek 完成，Opus 跳过。** 验证结果见第 14 节。
+> 状态：**STEP 4 功能代码完成（2026-12-20），基准无 FAIL（53 项 PASS，0 FAIL，1 NOT RUN：F03）；D 组于 2026-12-21 用 -RunUi 运行（加入 `<Optimize>` 之前），D01–D04 全部 PASS；2026-12-23 在加入之后重跑，D01–D04 全部 PASS。** D1–D11 已按推荐确认；D12 留空；D13 (b) 已确认，`CompareTo` 排除。STEP 4 的偏离与结果见第 15 节。**已提交（48a2dd3）；STEP 6 自审完成；STEP 8 DeepSeek 完成，Opus 跳过。** 验证结果见第 14 节。
 > 编号 `4A` 已确认（D10）。AsmResolver 已确认（D1）。
 > 用途：保护目标方自有的 .NET 8 程序。不做反调试、反篡改、反检测（同 Module 3A §1）。
 
@@ -76,6 +76,7 @@ module_4a.exe <输入程序集> <vm.json> <输出目录> [--report-only]
 - 命名空间匹配 `^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z` 的类型永远不改写。白名单选中了这些类型 → 退出码 65，不静默忽略。（与 Module 2A、CLAUDE.md 的 Avalonia 规则一致。）
 - 程序集名匹配 `^Avalonia(\..*)?$`（即 `Avalonia`、`Avalonia.Controls` 等框架程序集）→ 拒绝，退出码 65。`AvaloniaApp.dll` 不在此列。
 - 非 .NET 8、非托管、目标框架不明 → 65。
+- `vm.json` 的每条规则都必须至少匹配输入程序集中的一个方法。只要有一条规则匹配不到（例如拼写错误），即使其他规则能匹配，也退出码 65：每条未匹配的规则在标准错误输出一行，不写任何文件（`--report-only` 同样）。（A19 测试。）
 
 ## 4. 输出
 
@@ -318,7 +319,7 @@ ret
 | 递归深度 | 每次 VM 调用占用多层 .NET 栈帧；`tail.` 被忽略 | 测量最大深度，记为限制 | B（深递归用例） |
 | 回调进入原生代码 | `UnmanagedCallersOnly`、函数指针、SkiaSharp 回调 | 排除 `UnmanagedCallersOnly`；普通委托回调可改写 | D（SkiaSharp 渲染） |
 | 静态构造顺序 | `.cctor` 排除；字段访问器可能改变初始化时机 | `.cctor` 排除；测试触发顺序 | B |
-| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的 `目标程序 DLL` 曾被 Defender 标记（未证实是误报） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
+| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的一个目标程序 DLL 曾被 Defender 标记（未证实是误报） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
 | Linux | 运行时纯托管；但 Linux 上已有未解决的 wheel 计数抖动（2026-11-12） | 用 ComplexDemo（无 wheel 检查）在 Linux 运行 | D |
 
 ## 11. 测试计划（STEP 2，已写）
@@ -345,7 +346,7 @@ ret
 - 堆栈追踪会改变。
 - 第二版候选（第一版不做）：对只在调用期间有效的 `ref` 参数做复制进 / 复制出（copy-in/copy-out）。**不能用于 `Interlocked` 等需要原子性的字段取址。**
 - 不处理 native 代码（Module 3A 的范围）。
-- 目标程序尚未到手。目标程序完整目录未收到，覆盖率在此之前只能用 ComplexDemo 估计。
+- 目标程序尚未到手，其完整目录未收到，覆盖率在此之前只能用 ComplexDemo 估计。
 - **#US 残留（STEP 3 实测，更正）**：AsmResolver 写回时只保留仍被引用的用户字符串。只被改写方法引用的字面量会从 #US 消失。残留只来自仍被未选中方法引用的字面量：夹具的 `STR_ALPHA_7731` 同时被未选中的 `Helpers.LiteralAgain()` 引用，所以 G02 会在受保护输出中报告残留。这是选择性保护的固有限制：未选中方法里的字符串仍是明文（IL 与 #US）。**更正**：此前写的"改写后仍有副本（G02 测得）"不对。G02 只在直通副本上测过，改写输出尚未产生。字符串 XOR 编码只保护 blob 中的副本。
 - `no.` 前缀与 `fault` 处理程序：C# 不生成，夹具未覆盖，未测。
 - 值类型取址（D13 (b)）：夹具只用不触发 ADDR 的写法（`Helpers.S`），因此基准不测 (b) 的 `ToString` 路径。补充夹具是 STEP 4 之前的工作。
@@ -448,8 +449,8 @@ ret
 ### 15.6 已知限制（本步新增或确认）
 - **性能**：`HotLoop` 受保护版比原版慢。2026-12-20 两次运行约 170–220 倍（plain 3.4 ms；protected 580–760 ms）；2026-12-21 一次运行约 723 倍。2026-12-21 复查：723 倍的主因是运行时未优化（`BsVm.Runtime.csproj` 没有 `<Optimize>`，默认 Debug 构建使 JIT 采用 MinOpts）。已加入 `<Optimize>true</Optimize>`，同一基准中热循环约 160–180 倍（E01 当次 181.6 倍；plain 1.98 ms，protected 360 ms）。剩余开销在解释器设计：每条 IL 约 8–9 ns，槽位为 32 字节且含对象引用，每次 push/pop 都复制并触发 GC 写屏障。热循环所用的 Ops 常规路径没有装箱或分配；装箱与数组分配发生在每次调用边界。D12 的性能阈值仍为空，本步不设阈值。热路径方法仍不适合保护（D6）。
 - **G02**：未改写方法仍引用的字面量，其 UTF-16 副本保留在元数据堆中（第 12 节已知限制）。
-- **未运行**：D01–D04（Avalonia ComplexDemo，需用户同意才能用 `-RunUi`）；F03（目标程序未收到）。
-- **需重跑**：上面的 D 组 PASS 是在 `BsVm.Runtime.csproj` 加入 `<Optimize>true</Optimize>` 之前得到的。加入后，D 组需要在新运行时上重跑（会动鼠标，需用户同意）。
+- **未运行**：F03（目标程序未收到）。
+- **D 组的运行时**：2026-12-21 的 D 组 PASS 是在加入 `<Optimize>true</Optimize>` 之前得到的。2026-12-23 在加入之后重跑（经用户同意，`-RunUi`，0 FAIL，只剩 F03 未运行），D01–D04 全部 PASS。
 - **未做**：STEP 8 中的 Claude（Opus）交叉审查（2026-12-21 起暂不做）。STEP 6 自审与 STEP 8 的 DeepSeek 审查已完成。
 - **未覆盖**：实例方法带参数时的 `ldarg` 索引（夹具只有无参的实例方法 `InstanceField`，`ArgIndex` 的实例方法分支只被 `this` 覆盖）；跨程序集的 `skipVisibility`；fault 处理器；`no.` 前缀；`foreach` 结构体枚举器；Avalonia 目标程序。
 - **两遍法 token 稳定性**：加入新引用与资源后，基准 A15–A17、B 组、I 组都通过，即 pass 2 的 holder token 与 blob 内 token 一致（第 8 步校验同时检查）。

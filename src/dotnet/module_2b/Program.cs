@@ -2,7 +2,8 @@
 //
 // 用法:
 //   bs analyze <输入.dll|exe> [输出.json]
-//   bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--keep-work]
+//   bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--keep-work] [--vm <vm.json>]
+//   bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]
 //   bs protect <输入目录> --out <输出目录> [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--exclude <glob>]... [--keep-work]
 //
 // 路由: 先用 1A 读取 targetFramework（单文件输入）。
@@ -42,7 +43,8 @@ namespace BinaryShield.Module2B
         private const string Usage =
             "用法:\n" +
             "  bs analyze <输入.dll|exe> [输出.json]\n" +
-            "  bs protect <输入.dll|exe|目录> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--exclude <glob>]... [--keep-work]";
+            "  bs protect <输入.dll|exe|目录> --out <输出目录> [--confuser <Confuser.CLI.exe>] [--obfuscar <GlobalTools.dll>] [--bin-dir <目录>] [--exclude <glob>]... [--keep-work] [--vm <vm.json>]\n" +
+            "  bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]";
 
         // 与 1C 的单步超时相同。BS_TOOL_TIMEOUT_MS 只供测试缩短超时（毫秒，spec 17.2）。
         private static readonly int ToolTimeoutMs = ReadToolTimeoutMs();
@@ -56,6 +58,13 @@ namespace BinaryShield.Module2B
         private static readonly string[] RequiredTools =
         {
             "module_1a.exe", "module_1b.exe", "module_1c.exe", "module_2a.exe", "dnlib.dll"
+        };
+
+        // 4A 运行所需的文件（spec 18.2）。module_4a.exe 是 apphost，需要同目录的 dll、runtimeconfig、deps 和依赖。
+        private static readonly string[] VmRequiredTools =
+        {
+            "module_4a.exe", "module_4a.dll", "module_4a.runtimeconfig.json", "module_4a.deps.json", "BsVm.Runtime.dll",
+            "AsmResolver.dll", "AsmResolver.DotNet.dll", "AsmResolver.PE.dll", "AsmResolver.PE.File.dll"
         };
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
@@ -83,6 +92,7 @@ namespace BinaryShield.Module2B
             if (args.Length == 0) throw new Fail(64, Usage);
             if (args[0] == "analyze") return Analyze(args);
             if (args[0] == "protect") return Protect(args);
+            if (args[0] == "vm-candidates") return VmCandidates(args);
             throw new Fail(64, Usage);
         }
 
@@ -114,7 +124,7 @@ namespace BinaryShield.Module2B
             if (args.Length < 2 || args[1].StartsWith("--", StringComparison.Ordinal)) throw new Fail(64, Usage);
             string inputPath = Path.GetFullPath(args[1]);
 
-            string outArg = null, confuserArg = null, obfArg = null, binArg = null;
+            string outArg = null, confuserArg = null, obfArg = null, binArg = null, vmArg = null;
             bool keepWork = false;
             List<string> excludes = new List<string>();
             for (int i = 2; i < args.Length; i++)
@@ -124,6 +134,7 @@ namespace BinaryShield.Module2B
                 else if (a == "--confuser") confuserArg = NextValue(args, ref i, a);
                 else if (a == "--obfuscar") obfArg = NextValue(args, ref i, a);
                 else if (a == "--bin-dir") binArg = NextValue(args, ref i, a);
+                else if (a == "--vm") vmArg = NextValue(args, ref i, a);
                 else if (a == "--exclude") excludes.Add(NextValue(args, ref i, a));
                 else if (a == "--keep-work") keepWork = true;   // 决定 2：成功时保留 out\work（默认删除）
                 else throw new Fail(64, "未知参数: " + a + "\n" + Usage);
@@ -133,10 +144,18 @@ namespace BinaryShield.Module2B
             if (Directory.Exists(inputPath))
             {
                 if (confuserArg != null) throw new Fail(64, "目录输入只走 .NET 8 路由，不接受 --confuser。");
+                if (vmArg != null) throw new Fail(64, "目录输入不支持 --vm（v1 只支持单文件输入）。");
                 return ProtectDirectory(inputPath, outArg, binArg, obfArg, excludes, keepWork);
             }
             if (!File.Exists(inputPath)) throw new Fail(66, "找不到输入: " + inputPath);
             if (excludes.Count > 0) throw new Fail(64, "--exclude 只用于目录输入。");
+
+            string vmPath = null;
+            if (vmArg != null)
+            {
+                vmPath = Path.GetFullPath(vmArg);
+                if (!File.Exists(vmPath)) throw new Fail(66, "找不到 vm.json: " + vmPath);
+            }
 
             string outPath = Path.GetFullPath(outArg);
             string binDir = binArg != null ? Path.GetFullPath(binArg) : ExeDir();
@@ -147,6 +166,7 @@ namespace BinaryShield.Module2B
                 throw new Fail(64, "输出目录已存在且非空，拒绝覆盖: " + outPath);
 
             CheckFiles(binDir, RequiredTools);
+            if (vmPath != null) CheckFiles(binDir, VmRequiredTools);   // 4A 的运行文件（18.2）
 
             // 路由分析只读输入，结果写到临时目录，不写 --out（1C 要求输出目录为空）。
             string tmp = Path.Combine(Path.GetTempPath(), "bs_" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -174,9 +194,10 @@ namespace BinaryShield.Module2B
                 bool net8 = tfm.StartsWith(Net8Prefix, StringComparison.Ordinal);
                 if (!netFx && !net8) throw new Fail(65, "目标框架不受支持: " + tfm + "（仅支持 .NET Framework 4.x 与 .NET 8）");
 
+                if (netFx && vmPath != null) throw new Fail(65, "--vm 只用于 .NET 8 程序（4A 不处理 .NET Framework）。");
                 WarnOtherManagedDlls(inputPath, binDir, tmp);   // D3：同目录的其它托管 DLL 不会被保护
                 if (netFx) return RouteNetFx(inputPath, outPath, binDir, confuserArg, keepWork);
-                return RouteNet8(inputPath, outPath, binDir, obfArg, keepWork);
+                return RouteNet8(inputPath, outPath, binDir, obfArg, keepWork, vmPath);
             }
             finally
             {
@@ -265,7 +286,7 @@ namespace BinaryShield.Module2B
 
         // --- .NET 8 路由：2B 编排 1A -> 2A -> Obfuscar -> 复核 ---
 
-        private static int RouteNet8(string inputPath, string outPath, string binDir, string obfArg, bool keepWork)
+        private static int RouteNet8(string inputPath, string outPath, string binDir, string obfArg, bool keepWork, string vmPath)
         {
             if (obfArg == null) throw new Fail(64, ".NET 8 路由需要 --obfuscar。");
             string obf = Path.GetFullPath(obfArg);
@@ -276,7 +297,7 @@ namespace BinaryShield.Module2B
             int code;
             try
             {
-                code = Net8Steps(inputPath, outPath, binDir, obf, steps, checks);
+                code = Net8Steps(inputPath, outPath, binDir, obf, vmPath, steps, checks);
             }
             catch (Fail f)
             {
@@ -290,7 +311,7 @@ namespace BinaryShield.Module2B
             return 0;
         }
 
-        private static int Net8Steps(string inputPath, string outPath, string binDir, string obf,
+        private static int Net8Steps(string inputPath, string outPath, string binDir, string obf, string vmPath,
             Dictionary<string, object> steps, List<object> checks)
         {
             string targetName = Path.GetFileName(inputPath);
@@ -357,6 +378,13 @@ namespace BinaryShield.Module2B
             }
             catch (IOException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
             catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
+
+            // 4A 虚拟化（仅 --vm，18.4）：在 out\protected 上运行；之后才做 1A 复核和 n1–n6（4A 必须最后运行，D7）。
+            if (vmPath != null)
+            {
+                int vmCode = RunVirtualization(protDir, protTarget, vmPath, binDir, outPath, workDir, steps, checks);
+                if (vmCode != 0) return vmCode;   // 3：v1 或 v2 有 FAIL，输出已移走
+            }
 
             // 复核（第 8 节 n1–n6）：再次用 1A 读取保护后的程序。
             int c1aProt = RunTool(Path.Combine(binDir, "module_1a.exe"),
@@ -858,6 +886,275 @@ namespace BinaryShield.Module2B
             x.Sort(StringComparer.OrdinalIgnoreCase);
             y.Sort(StringComparer.OrdinalIgnoreCase);
             return string.Join("\n", x) == string.Join("\n", y);
+        }
+
+        // --- 4A 虚拟化（spec 18.4、18.6）：只在给出 --vm 时调用 ---
+
+        // 18.4 的 10a–10d。返回 0：通过，虚拟化后的程序已写入 out\protected；返回 3：v1 或 v2 有 FAIL，输出已移走。
+        // 4A 失败时抛出 Fail，输出同样已移走（18.3）。
+        private static int RunVirtualization(string protDir, string protTarget, string vmPath, string binDir,
+            string outPath, string workDir, Dictionary<string, object> steps, List<object> checks)
+        {
+            string targetName = Path.GetFileName(protTarget);
+            string stem = Path.GetFileNameWithoutExtension(targetName);
+            string vmDir = Path.Combine(workDir, "vm");
+            string vmReport = Path.Combine(vmDir, "vm-report.json");
+            string log4a = Path.Combine(workDir, "module_4a.log");
+            string output;
+
+            Directory.CreateDirectory(vmDir);   // 10a：空目录，由 bs 创建
+            int c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
+                Quote(protTarget) + " " + Quote(vmPath) + " " + Quote(vmDir), workDir, true, out output);
+            steps["module_4a"] = c4a;
+            WriteText(log4a, output);
+            if (c4a == -2)
+            {
+                MoveAsObfuscarOnly(protDir, workDir);
+                throw new Fail(75, "4A 超时（虚拟化）。日志: " + log4a);
+            }
+            if (c4a != 0)
+            {
+                MoveAsObfuscarOnly(protDir, workDir);
+                throw new Fail(MapVmExit(c4a), "4A 失败（退出码 " + c4a + "），日志: " + log4a + "\n" + Tail(output));
+            }
+
+            // v1：4A 退出码为 0，且报告中选中的方法全部为 rewritten。
+            IDictionary rep = TryReadJsonDict(vmReport);
+            IDictionary sum = rep == null ? null : AsDict(Get(rep, "summary"));
+            int selected = sum == null ? -1 : IntOf(Get(sum, "selected"));
+            int rewritten = sum == null ? -1 : IntOf(Get(sum, "rewritten"));
+            bool v1 = selected > 0 && rewritten == selected;
+            AddCheck(checks, "v1", v1 ? "PASS" : "FAIL", v1
+                ? "4A 退出码 0，选中 " + selected + " 个方法全部改写"
+                : "4A 报告不符合要求（选中 " + selected + "，改写 " + rewritten + "）");
+
+            // v2：虚拟化后的程序仍是托管程序集，目标框架仍为 .NET 8。
+            string manifestVm = Path.Combine(workDir, "manifest-vm.json");
+            int c1aVm = RunTool(Path.Combine(binDir, "module_1a.exe"),
+                Quote(Path.Combine(vmDir, targetName)) + " " + Quote(manifestVm), workDir, true, out output);
+            if (c1aVm == -2)
+            {
+                MoveAsObfuscarOnly(protDir, workDir);
+                throw new Fail(75, "复核时 1A 超时（虚拟化后的程序）。");
+            }
+            IDictionary mVm = c1aVm == 0 ? TryReadJsonDict(manifestVm) : null;
+            IDictionary inVm = mVm == null ? null : AsDict(Get(mVm, "input"));
+            string tfmVm = inVm == null ? null : GetString(inVm, "targetFramework");
+            bool v2 = inVm != null && IsTrue(Get(inVm, "isManaged"))
+                && tfmVm != null && tfmVm.StartsWith(Net8Prefix, StringComparison.Ordinal);
+            AddCheck(checks, "v2", v2 ? "PASS" : "FAIL", v2
+                ? "虚拟化后的程序仍是托管程序集，目标框架 " + tfmVm
+                : "虚拟化后的程序无法作为 .NET 8 托管程序分析");
+
+            if (!v1 || !v2)
+            {
+                MoveAsObfuscarOnly(protDir, workDir);
+                return 3;
+            }
+
+            // 10d：两项都通过后才写入交付目录。
+            string vmProgram = Path.Combine(vmDir, targetName);
+            string vmRuntime = Path.Combine(vmDir, "BsVm.Runtime.dll");
+            if (!File.Exists(vmProgram) || !File.Exists(vmRuntime))
+                throw new Fail(70, "4A 返回 0，但输出缺少被保护的程序或 BsVm.Runtime.dll。");
+            try
+            {
+                File.Copy(vmProgram, protTarget, true);
+                File.Copy(vmRuntime, Path.Combine(protDir, "BsVm.Runtime.dll"), true);
+                string vmDeps = Path.Combine(vmDir, stem + ".deps.json");
+                if (File.Exists(vmDeps)) File.Copy(vmDeps, Path.Combine(protDir, stem + ".deps.json"), true);
+                File.Copy(vmReport, Path.Combine(outPath, "vm-report.json"), true);
+            }
+            catch (IOException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
+            return 0;
+        }
+
+        // 18.6：4A 退出码映射为 bs.exe 退出码。
+        private static int MapVmExit(int c)
+        {
+            switch (c)
+            {
+                case 0: return 0;
+                case 65: return 65;
+                case 66: return 66;
+                case 73: return 73;
+                default: return 70;   // 64（bs 传错了参数）、70（4A 内部错误）、-1（无法启动）
+            }
+        }
+
+        // 18.3：out\protected（Obfuscar 的输出）移到 out\work\obfuscar-only，交付目录里不留未虚拟化的程序。
+        private static void MoveAsObfuscarOnly(string protDir, string workDir)
+        {
+            string dest = Path.Combine(workDir, "obfuscar-only");
+            try
+            {
+                if (Directory.Exists(dest)) Directory.Delete(dest, true);
+                if (Directory.Exists(protDir)) Directory.Move(protDir, dest);
+            }
+            catch (IOException ex) { throw new Fail(73, "无法移走 Obfuscar 的输出: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法移走 Obfuscar 的输出: " + ex.Message); }
+        }
+
+        private static int IntOf(object o)
+        {
+            if (o is int) return (int)o;
+            if (o is long) return (int)(long)o;
+            return -1;
+        }
+
+        // --- vm-candidates（spec 18.8）：列出 4A 可以处理的 (类型, 方法)，写出 vm.json 格式的候选名单 ---
+
+        private static int VmCandidates(string[] args)
+        {
+            if (args.Length < 2 || args[1].StartsWith("--", StringComparison.Ordinal)) throw new Fail(64, Usage);
+            string inputPath = Path.GetFullPath(args[1]);
+            string outArg = null, binArg = null;
+            for (int i = 2; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--out") outArg = NextValue(args, ref i, a);
+                else if (a == "--bin-dir") binArg = NextValue(args, ref i, a);
+                else throw new Fail(64, "未知参数: " + a + "\n" + Usage);
+            }
+            if (outArg == null) throw new Fail(64, "缺少 --out\n" + Usage);
+            if (Directory.Exists(inputPath)) throw new Fail(64, "vm-candidates 只接受一个 DLL，不接受目录。");
+            if (!File.Exists(inputPath)) throw new Fail(66, "找不到输入: " + inputPath);
+
+            string outPath = Path.GetFullPath(outArg);
+            string binDir = binArg != null ? Path.GetFullPath(binArg) : ExeDir();
+            if (File.Exists(outPath) || (Directory.Exists(outPath) && Directory.GetFileSystemEntries(outPath).Length > 0))
+                throw new Fail(64, "输出目录已存在且非空，拒绝覆盖: " + outPath);
+            CheckFiles(binDir, new string[] { "module_1a.exe", "dnlib.dll" });
+            CheckFiles(binDir, VmRequiredTools);
+
+            string tmp = Path.Combine(Path.GetTempPath(), "bs_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                string output;
+                string manifest = Path.Combine(tmp, "manifest.json");
+                int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
+                    Quote(inputPath) + " " + Quote(manifest), tmp, true, out output);
+                if (c1a == -2) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
+                if (c1a != 0) throw new Fail(c1a == 65 || c1a == 66 ? c1a : 70, "1A 分析输入失败（退出码 " + c1a + "）:\n" + Tail(output));
+
+                IDictionary root = ReadJsonDict(manifest);
+                IDictionary inObj = AsDict(Get(root, "input"));
+                if (inObj == null) throw new Fail(70, "1A 清单缺少 input 对象");
+                if (!IsTrue(Get(inObj, "isManaged"))) throw new Fail(65, "输入不是托管 .NET 程序。");
+                string tfm = GetString(inObj, "targetFramework");
+                if (tfm == null || !tfm.StartsWith(Net8Prefix, StringComparison.Ordinal))
+                    throw new Fail(65, "vm-candidates 只支持 .NET 8 程序（目标框架: " + (tfm ?? "未知") + "）。");
+
+                // 规则（18.8）：每个非 Avalonia、非编译器生成、非泛型类型的每个不以 '<' 开头的方法名。
+                SortedDictionary<string, SortedSet<string>> byType = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+                foreach (IDictionary t in CollectTypes(root))
+                {
+                    if (IsTrue(Get(t, "skip"))) continue;
+                    string full = GetString(t, "fullName");
+                    if (full == null || full.IndexOfAny(new char[] { '<', '{', '`' }) >= 0) continue;
+                    List<object> ms = AsList(Get(t, "methods"));
+                    if (ms == null) continue;
+                    foreach (object mo in ms)
+                    {
+                        string mn = GetString(AsDict(mo), "name");
+                        if (mn == null || mn.StartsWith("<", StringComparison.Ordinal)) continue;
+                        SortedSet<string> set;
+                        if (!byType.TryGetValue(full, out set))
+                        {
+                            set = new SortedSet<string>(StringComparer.Ordinal);
+                            byType[full] = set;
+                        }
+                        set.Add(mn);
+                    }
+                }
+                List<KeyValuePair<string, string>> rules = new List<KeyValuePair<string, string>>();
+                foreach (KeyValuePair<string, SortedSet<string>> kv in byType)
+                    foreach (string mn in kv.Value) rules.Add(new KeyValuePair<string, string>(kv.Key, mn));
+
+                // 4A 资格检查（--report-only）。每条规则来自清单，所以每条都能匹配到方法。
+                Dictionary<string, string> status = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (rules.Count > 0)
+                {
+                    string rulesPath = Path.Combine(tmp, "rules.json");
+                    WriteText(rulesPath, VmJson(rules));
+                    string repDir = Path.Combine(tmp, "rep");
+                    Directory.CreateDirectory(repDir);
+                    int c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
+                        Quote(inputPath) + " " + Quote(rulesPath) + " " + Quote(repDir) + " --report-only", tmp, true, out output);
+                    if (c4a == -2) throw new Fail(75, "4A 超时（资格检查）。\n" + Tail(output));
+                    if (c4a != 0) throw new Fail(MapVmExit(c4a), "4A 资格检查失败（退出码 " + c4a + "）:\n" + Tail(output));
+                    IDictionary rep = ReadJsonDict(Path.Combine(repDir, "vm-report.json"));
+                    foreach (object ro in AsList(Get(rep, "methods")) ?? new List<object>())
+                    {
+                        IDictionary row = AsDict(ro);
+                        string key = GetString(row, "type") + "\t" + GetString(row, "method");
+                        string st = GetString(row, "status");
+                        string value = st == "eligible" ? "eligible" : (GetString(row, "reason") ?? "UNKNOWN");
+                        string cur;
+                        // 同名方法（重载）只要有一个不合格，整个名字不列入。
+                        if (!status.TryGetValue(key, out cur)) status[key] = value;
+                        else if (cur == "eligible" && value != "eligible") status[key] = value;
+                    }
+                }
+
+                List<KeyValuePair<string, string>> eligible = new List<KeyValuePair<string, string>>();
+                SortedDictionary<string, int> reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                int excluded = 0;
+                foreach (KeyValuePair<string, string> rule in rules)
+                {
+                    string key = rule.Key + "\t" + rule.Value;
+                    string st;
+                    if (!status.TryGetValue(key, out st)) st = "NOREPORT";
+                    if (st == "eligible") { eligible.Add(rule); continue; }
+                    excluded++;
+                    int n;
+                    reasons.TryGetValue(st, out n);
+                    reasons[st] = n + 1;
+                }
+
+                try
+                {
+                    Directory.CreateDirectory(outPath);
+                    WriteText(Path.Combine(outPath, "vm-candidates.json"), VmJson(eligible));
+                    if (rules.Count > 0)
+                        File.Copy(Path.Combine(tmp, "rep", "vm-report.json"), Path.Combine(outPath, "vm-candidates-report.json"), true);
+                }
+                catch (IOException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
+                catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法写入输出: " + ex.Message); }
+
+                List<string> parts = new List<string>();
+                foreach (KeyValuePair<string, int> kv in reasons) parts.Add(kv.Key + " " + kv.Value);
+                Console.WriteLine("候选名单: " + Path.Combine(outPath, "vm-candidates.json"));
+                Console.WriteLine("可用 " + eligible.Count + " 个方法；排除 " + excluded + " 个" + (parts.Count > 0 ? "（" + string.Join("，", parts) + "）" : "") + "。");
+                if (eligible.Count == 0)
+                    Console.Error.WriteLine("WARN: 没有可用的方法。用这个文件运行 --vm 会因白名单为空而退出 65。");
+                return 0;
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch (Exception) { }
+            }
+        }
+
+        // vm.json 文本，每条规则一行，便于用户编辑。格式与 4A 规格第 3 节一致。
+        private static string VmJson(List<KeyValuePair<string, string>> rules)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\r\n  \"schemaVersion\": \"0.1\",\r\n  \"methods\": [");
+            for (int i = 0; i < rules.Count; i++)
+            {
+                sb.Append(i == 0 ? "\r\n" : ",\r\n");
+                sb.Append("    { \"type\": " + JsonStr(rules[i].Key) + ", \"method\": " + JsonStr(rules[i].Value) + " }");
+            }
+            sb.Append(rules.Count == 0 ? "]\r\n}\r\n" : "\r\n  ]\r\n}\r\n");
+            return sb.ToString();
+        }
+
+        private static string JsonStr(string s)
+        {
+            return new JavaScriptSerializer().Serialize(s);
         }
 
         // --- 报告与检查项 ---

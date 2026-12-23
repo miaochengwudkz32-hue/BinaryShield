@@ -403,7 +403,7 @@ Invoke-Check 'G0.12' 'pass-through negative control builds (csc)' {
 
 if (-not $toolPresent) {
     $why = 'module_4a.exe not built (expected at ' + $Tool + '; spec D5)'
-    Skip-Check 'A' 'module contract (A01-A18)' $why
+    Skip-Check 'A' 'module contract (A01-A19)' $why
     Skip-Check 'B' 'end to end on protected output (B01-B06)' $why
     Skip-Check 'C' 'refusals and tamper (C01-C02)' $why
     if ($RunUi) { Skip-Check 'D' 'Avalonia ComplexDemo UI (D01-D04)' $why } else { Skip-Check 'D' 'Avalonia ComplexDemo UI (D01-D04)' 'needs -RunUi (real mouse input)' }
@@ -515,6 +515,19 @@ if (-not $toolPresent) {
         }
         if ($rep.summary.rewritten -ne $want.Count) { $bad += ('summary.rewritten ' + $rep.summary.rewritten + ' want ' + $want.Count) }
         if ($bad.Count -eq 0) { Ok ('' + $want.Count + ' rows') } else { Bad ($bad -join '; ') }
+    }
+
+    # A whitelist entry that matches no method (a typo) is refused even when another entry matches.
+    $vmBogus = New-VmFile (Join-Path $runDir 'vm_bogus.json') @('Fixture.Scenarios|*', 'Fixture.Scenarios|LocalsArg')
+    Invoke-Check 'A19' 'whitelist entry that matches no method -> exit 65, the entry named on stderr, nothing written' {
+        $a19out = New-Dir (Join-Path $runDir 'a19')
+        $r = Invoke-Tool @($plainDll, $vmBogus, $a19out)
+        $problems = @()
+        if ($r.Code -ne 65) { $problems += ('exit ' + $r.Code + ' (want 65)') }
+        if ($r.Err -notmatch 'matches no method: Fixture\.Scenarios :: LocalsArg') { $problems += 'stderr does not name the unmatched entry' }
+        $n = @(Get-ChildItem -LiteralPath $a19out -Force).Count
+        if ($n -ne 0) { $problems += ('wrote ' + $n + ' item(s)') }
+        if ($problems.Count -eq 0) { Ok } else { Bad ($problems -join '; ') }
     }
 
     # ---------- B: end to end ----------
@@ -791,7 +804,7 @@ if (-not $toolPresent) {
         if ($rep.summary.selected -eq $rows.Count -and $rep.summary.eligible -eq $elig -and $rep.summary.excluded -eq $exc) { Ok ('selected ' + $rows.Count) } else { Bad ('summary ' + ($rep.summary | ConvertTo-Json -Compress)) }
     }
 
-    Skip-Check 'F03' 'coverage on the target program (.NET 8)' 'target program not received yet (CLAUDE.md, 2026-12-20)'
+    Skip-Check 'F03' 'coverage on the client program (.NET 8)' 'target program not received yet (CLAUDE.md, 2026-12-20)'
 
     # ---------- G: static ----------
     if (-not (Test-Path -LiteralPath $protDll)) {

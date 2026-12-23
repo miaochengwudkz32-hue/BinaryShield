@@ -17,6 +17,7 @@ namespace BsVm.Rewriter
     internal sealed class VmConfig
     {
         public readonly List<KeyValuePair<Regex, Regex>> Rules = new List<KeyValuePair<Regex, Regex>>();
+        public readonly List<string> RuleTexts = new List<string>();   // "<type> :: <method>" as written in vm.json, same order as Rules
 
         /// Reads vm.json. Any format problem is a RuleRefusal (exit 65).
         public static VmConfig Load(string path)
@@ -58,6 +59,7 @@ namespace BsVm.Rewriter
                     string mp = m.GetString();
                     if (string.IsNullOrEmpty(tp) || string.IsNullOrEmpty(mp)) throw new RuleRefusal("vm.json entry is empty");
                     cfg.Rules.Add(new KeyValuePair<Regex, Regex>(Wildcard(tp), Wildcard(mp)));
+                    cfg.RuleTexts.Add(tp + " :: " + mp);
                 }
                 return cfg;
             }
@@ -77,6 +79,22 @@ namespace BsVm.Rewriter
                 if (r.Key.IsMatch(typeName) && r.Value.IsMatch(methodName)) return true;
             }
             return false;
+        }
+
+        /// Rules (as written in vm.json) that match none of the given methods. Every rule must match at least one method.
+        public List<string> UnmatchedRules(List<MethodEntry> entries)
+        {
+            List<string> unmatched = new List<string>();
+            for (int i = 0; i < Rules.Count; i++)
+            {
+                bool matched = false;
+                foreach (MethodEntry e in entries)
+                {
+                    if (Rules[i].Key.IsMatch(e.TypeName) && Rules[i].Value.IsMatch(e.MethodName)) { matched = true; break; }
+                }
+                if (!matched) unmatched.Add(RuleTexts[i]);
+            }
+            return unmatched;
         }
     }
 

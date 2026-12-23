@@ -185,6 +185,13 @@ namespace BsVm.Rewriter
             {
                 if (cfg.Matches(e.TypeName, e.MethodName)) selected.Add(e);
             }
+            // A typo in one entry must not be ignored just because another entry matches: every rule must match a method.
+            List<string> unmatched = cfg.UnmatchedRules(entries);
+            if (unmatched.Count > 0)
+            {
+                foreach (string u in unmatched) Console.Error.WriteLine("refused: whitelist entry matches no method: " + u);
+                return ExitRefused;
+            }
             if (selected.Count == 0)
             {
                 Console.Error.WriteLine("refused: the whitelist selects no methods (spec D6)");

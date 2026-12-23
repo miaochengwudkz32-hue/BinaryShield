@@ -1,6 +1,6 @@
 # Module 2B — 统一 CLI（bs.exe）· 规格文档
 
-> 状态：**已实现**（2026-11-20 首次全部通过；2026-12-21 最新运行）。`tests/benchmarks/test_module_2b.ps1`：R 19/19、E 13/13、F 10/10（F2、F3 用真实 ConfuserEx2 1.6.0 运行）。`tests/benchmarks/test_module_2b_dir.ps1`：全部 PASS，DV 的 UI 运行 NOT RUN（见 16.12）。`deploy.ps1` 组装扁平的 `dist\`（第 15 节）。
+> 状态：**已实现**（2026-11-20 首次全部通过；2026-12-21 最新运行）。`tests/benchmarks/test_module_2b.ps1`：R 19/19、E 13/13、F 10/10（F2、F3 用真实 ConfuserEx2 1.6.0 运行）。`tests/benchmarks/test_module_2b_dir.ps1`：全部 PASS，DV 的 UI 运行 NOT RUN（见 16.12）。`deploy.ps1` 组装扁平的 `dist\`（第 15 节）。2026-12-23 重跑（无 UI）：单文件 R 19、E 13、F 10、T 7 PASS；目录 DR 11、DA 18、DX 4、DK 3、DB 4、DS 3、DF 2、DV 13 PASS，UI 运行 NOT RUN（退出码 4，预期）；自包含 S 5/5 PASS。`--vm`（第 18 节）见下。
 > 已确认的决定（来自用户）：
 > - 入口 `bs.exe`，子命令 `analyze` 与 `protect`（决定 1）。
 > - 不支持的框架直接以 65 拒绝（决定 2）。
@@ -189,7 +189,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 ## 12. 已知风险与局限
 
 - **FX 路由无法在本机端到端验证。** ConfuserEx2 1.6.0 CLI 不在本机（1C 的基准也因此未重跑）。本机能测的只有：路由判断、66 与 65 的拒绝、2 的透传（用错误的 `--confuser`）。
-- **.NET 8 路由只在 Avalonia 测试程序上验证。** 目标程序的 .NET 8 程序尚未收到。
+- **.NET 8 路由只在 Avalonia 测试程序上验证。** 目标方的 .NET 8 程序尚未收到。
 - **1C 的 `--keep-work` 是空操作**（已核实）。修正属于另一项任务。
 - **1C 的参数错误退出码是 1**，与 1A、1B、2A 的 64 不一致。2B 用 64；1C 未改。
 - **`--bin-dir` 应指向专用的扁平目录。** 1C 的 `ResolveTool` 先查找 `..\module_1a\`，再查找同目录。若 `bin-dir` 的上级目录恰好有另一份 `module_1a`，1C 会使用它。2B 启动时只检查 `bin-dir` 内的文件。
@@ -421,3 +421,128 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 - **基准：** `tests\benchmarks\test_module_2b.ps1` 组 T。每次 bs 运行有 60 秒看门狗：未实现时 10 分钟超时不生效，看门狗会结束运行并判 FAIL。
 - **风险。** `taskkill` 只在 Windows 可用，与方案 A 一致。5 秒上限是否足够，要在测试中观察。
 - **状态（2026-12-23）：已实现，组 T 7/7 PASS**（`test_module_2b.ps1`，退出码 0）。T1 耗时 3.5 秒（上限 14 秒），T3、T3b、T4 各 3.4 秒（超时 3 秒加结束进程树），5 秒上限在这次运行中足够。T1、T3、T3b、T4 的孙进程运行结束后都已不存在。**T5 的修正（2026-12-23）：** 原 T5 要求 T3 的输出目录有 `out\work`，但 T3 在路由调用时就超时，代码从不创建它。修正后，T3 只检查没有已发布的 DLL，其余三项（T1、T3b、T4）仍要求 `out\work`。这是对已确认基准的一处修改，理由如上。
+
+## 18. 4A 接入 bs.exe（已确认，已实现）
+
+> 状态：**已实现（2026-12-23）。** 用户按推荐确认：Q1 = A，Q2 = 推荐，以及本节其余内容。基准 `tests\benchmarks\test_module_2b_vm.ps1`：V 11/11、CV 4/4 PASS，退出码 0（验收标准见 18.9）。4A 的 Q2 改动（白名单条目匹配不到方法即拒绝）由 4A 基准 A19 验证。未运行：Avalonia 程序的 `--vm`（只做了控制台样本；Linux 上只做了 WSL 的非 UI 检查）。4A 的 F03 与覆盖率仍未运行（4A 规格）。
+> 决定来源：2026-12-23，用户按推荐确认：4A 接入 bs.exe 且默认关闭；4A 热循环暂时接受（性能阈值 D12 等目标程序给出要求）；v1.0 不含 ELF。
+
+### 18.1 要解决什么
+
+4A 现在只能单独运行（`module_4a.exe`），交付时容易漏掉。需求中有“虚拟化”一项（见 4A 规格第 1 节）。目标：`bs protect` 一条命令完成 .NET 8 的保护和虚拟化；另加一个子命令生成候选名单（18.8）。
+
+### 18.2 输入
+
+- `--vm <vm.json>`：可选，默认关闭。不给时流程与现在完全相同。`vm.json` 格式见 4A 规格第 3 节。
+- 只用于 .NET 8 单文件路由：.NET Framework 输入加 `--vm` → 65；目录输入加 `--vm` → 64（v1 不支持）；`--vm` 指向的文件不存在 → 66。
+- 给出 `--vm` 时，`--bin-dir` 必须包含 4A 的运行文件，缺少任何一个 → 66：`module_4a.exe`、`module_4a.dll`、`module_4a.runtimeconfig.json`、`module_4a.deps.json`、`BsVm.Runtime.dll`、`AsmResolver.dll`、`AsmResolver.DotNet.dll`、`AsmResolver.PE.dll`、`AsmResolver.PE.File.dll`。
+- 以上检查都在创建 `--out` 之前完成。
+
+### 18.3 输出
+
+- 成功：`out\protected\<程序>.dll` 换成虚拟化版本；`out\protected\` 多出 `BsVm.Runtime.dll`；`out\protected\<程序>.deps.json` 含 `BsVm.Runtime`；`out\vm-report.json` 是 4A 的报告；`out\bs-report.json` 增加 `steps.module_4a` 和 v1、v2 检查项。
+- 失败（4A 退出码非 0，或 v1、v2 有 FAIL）：`out\protected\`（Obfuscar 的输出）移到 `out\work\obfuscar-only\`。交付目录里不能出现“看起来保护了、其实没有虚拟化”的程序。4A 的输出保留在 `out\work\vm\` 供诊断；4A 的日志写入 `out\work\module_4a.log`（成功时与 `out\work` 一起按第 13 步删除）。`bs-report.json` 照常写出，记录失败的步骤。
+
+### 18.4 处理步骤（.NET 8 路由，给出 `--vm` 时）
+
+在现有步骤 10（复制到 `out\protected\`）之后、步骤 11（1A 再分析）之前插入：
+
+- 10a. 创建 `out\work\vm\`（必须为空）。运行 `module_4a.exe out\protected\<程序>.dll <vm.json> out\work\vm`。超时规则与 Obfuscar 相同（10 分钟，`BS_TOOL_TIMEOUT_MS` 可缩短）。
+- 10b. 4A 退出码非 0：按 18.6 映射，移动输出（18.3），失败退出。
+- 10c. 在 `out\work\vm\` 上做 v1、v2（18.5）。任一 FAIL：移动输出（18.3），退出码 3。
+- 10d. 两项都通过：`out\work\vm\<程序>.dll` 覆盖 `out\protected\<程序>.dll`；`BsVm.Runtime.dll` 和 `<程序>.deps.json` 复制到 `out\protected\`；`vm-report.json` 复制到 `out\`。
+
+之后的步骤不变，但针对最终输出：
+
+- 11. 对 `out\protected\<程序>.dll` 运行 1A，更新 `manifest-protected.json`。
+- 12. 执行 n1–n6，写 `bs-report.json`。
+- 13. 退出码为 0 时删除 `out\work`（`--keep-work` 时保留）。
+
+**顺序的理由**：4A 必须最后运行（4A 规格第 6 节，决定 D7）。字节码保存的是元数据 token，之后再改名会使 token 失效。v1、v2 在复制进交付目录之前完成，未通过验证的虚拟化版本不会进入 `out\protected\`。
+
+### 18.5 复核（新增，仅 `--vm`）
+
+| 编号 | 检查 | 失败时 |
+|---|---|---|
+| v1 | 4A 退出码为 0；`vm-report.json` 的 `summary.selected` > 0，且 `rewritten` 等于 `selected` | FAIL |
+| v2 | 虚拟化后的程序仍是托管程序集，`targetFramework` 以 `.NETCoreApp,Version=v8.` 开头 | FAIL |
+
+存在 FAIL 时退出码为 3，并按 18.3 处理输出。
+
+### 18.6 退出码映射（新增）
+
+| 4A 退出码 | bs.exe 退出码 | 含义 |
+|---|---|---|
+| 0 | 继续 | 成功 |
+| 64 | 70 | bs 传错了参数（内部错误） |
+| 65 | 65 | 规则拒绝：白名单为空、选中 Avalonia 类型、选中被排除的方法、有规则匹配不到、`vm.json` 格式错误等 |
+| 66 | 66 | 输入或 `vm.json` 不存在 |
+| 70 | 70 | 4A 内部错误（包括写出后的校验失败） |
+| 73 | 73 | 无法写入输出 |
+| 超时 | 75 | 外部工具超时 |
+
+### 18.7 已确认的决定（2026-12-23）
+
+**Q1 = A：`vm.json` 用最终输出里的名字。** bs 生成候选名单（18.8），用户据此写 `vm.json`，再运行一次。
+
+- 已核对（2026-12-23，同一个 `Sample` 夹具运行两次 protect）：用户类型与方法的改名结果相同。只有编译器生成的 `<PrivateImplementationDetails>{GUID}` 类型及其 GUID 名字每次不同。因此候选名单跳过名字中含 `<` 或 `{` 的类型，以及以 `<` 开头的方法。
+- 两次运行的 DLL 哈希不同（PE 中的 MVID 等每次不同）。判断名字是否一致时比较名字，不比较哈希。
+- 备选 B（用 Obfuscar 的名字映射）未采用：需要先确认 Obfuscar 3.0.0-beta.22 能输出映射，并可能要改 2A。
+
+**Q2 = 推荐：白名单每条规则至少匹配一个方法。** 4A 修改（测试 A19，4A 规格第 3 节）。任一规则匹配不到 → 65，并在标准错误输出每条未匹配的规则。
+
+### 18.8 候选名单：`bs vm-candidates`（新增子命令）
+
+```
+bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]
+```
+
+- 输入：.NET 8 托管 DLL，通常是某次 `bs protect` 生成的 `out\protected\<程序>.dll`。名字必须是最终名字。
+- `--out` 必须不存在或为空（否则 64）；由工具创建。
+- 流程：1A 读取清单 → 对每个非 Avalonia（1A 的 `skip` 为假）、非编译器生成、非泛型的类型，列出清单中每个不以 `<` 开头的方法名 → 4A `--report-only`（临时目录）→ 只保留状态为 `eligible` 的（类型, 方法）。同名方法只要有一行不合格，整个名字不列入。
+- 输出：
+  - `vm-candidates.json`：vm.json 格式，只含合格的规则，按类型名与方法名排序。
+  - `vm-candidates-report.json`：4A 的报告，包含全部行（不合格的带原因码）。
+  - 标准输出：合格数、排除数（按原因码统计）。
+- 合格数为 0：仍退出 0，并打印 WARN（用这个文件跑 `--vm` 会因白名单为空而 65）。
+- 退出码：0 成功 | 64 用法错误或输出目录非空 | 65 不是 .NET 8 托管程序，或 4A 硬规则拒绝 | 66 输入缺失，或 `--bin-dir` 缺少工具 | 70 内部错误 | 73 无法写入 | 75 1A 或 4A 超时。
+- 不用 `*` 通配符生成候选：`*` 会选中 `CompiledAvaloniaXaml` 类型，4A 会因 Avalonia 硬规则拒绝（65）。
+
+### 18.9 验收标准（写入 `tests/benchmarks/test_module_2b_vm.ps1`）
+
+- V1：不给 `--vm` 时，输出中没有 `vm-report.json`，`out\protected\` 中没有 `BsVm.Runtime.dll`，报告中没有 `steps.module_4a`。
+- V2：`--vm` 指向不存在的文件 → 66，不创建 `out`。
+- V3：.NET Framework 输入加 `--vm` → 65，不创建 `out`。
+- V4：目录输入加 `--vm` → 64，不创建 `out`。
+- V5：白名单选中 Avalonia 类型（`CompiledAvaloniaXaml.Sub.SkipProbeQux::Run`）→ 65；`out\protected\` 已移到 `out\work\obfuscar-only\`；报告 `steps.module_4a` = 65。
+- V6：候选名单 → `--vm` 运行成功（退出码 0）；虚拟化后的程序输出与普通版相同（`dotnet` 运行）；`vm-report.json` 中 `rewritten` = `selected` > 0；`BsVm.Runtime.dll` 存在，`deps.json` 含 `BsVm.Runtime`。
+- V7：4A 超时 → 75（用一个挂起的 `module_4a.exe` 替身，`BS_TOOL_TIMEOUT_MS` = 30000）；`out\protected\` 已移走。
+- V8：成功后 `out\work` 被删除；`--keep-work` 时保留，且 `out\work\vm\` 存在。
+- V9：`bs-report.json`：退出码 0，`steps.module_4a` = 0，检查项 v1、v2 为 PASS。
+- V10：白名单有一条规则匹配不到（拼错的方法名）→ 65；`out\protected\` 已移走。
+- V11：同一输入运行两次 protect（不带 `--vm`），两次生成的 `vm-candidates.json` 内容相同。
+- CV1：`vm-candidates` 成功：退出码 0；`vm-candidates.json` 是合法 JSON，`schemaVersion` 为 "0.1"，`methods` 非空。
+- CV2：候选名单中没有 Avalonia 或 `CompiledAvaloniaXaml` 命名空间的类型；名字中没有 `<` 和 `{`。
+- CV3：候选名单的每一条都在 `vm-candidates-report.json` 中为 `eligible`。
+- CV4：`--out` 已存在且非空 → 64；输入缺失 → 66；.NET Framework 输入 → 65。
+
+### 18.10 不做的事（v1 范围外）
+
+- 目录输入的虚拟化；.NET Framework（ConfuserEx2）路由的虚拟化；ELF 与原生代码（v1.0 不含 ELF）。
+- 4A 自身的限制不变：不支持 `ref`、`async`、迭代器、泛型方法体（选中会 65）；字符串只做 XOR；未选中的方法保持明文 IL。
+
+### 18.11 风险与注意
+
+- 4A 仍是“功能完成”：F03（目标程序覆盖率）未运行。接入 bs.exe 不改变这一点。
+- 热循环慢约 145–180 倍（已接受，暂定）。只有选中的方法变慢，所以候选名单不应全选。
+- 字节码和解释器随程序交付，可以被分析（4A 规格第 0 节）。
+- 名字稳定性只在 `Sample` 夹具上核对过（V11 会再核对）。Avalonia 测试应用上的核对留待后续。
+- `deploy.ps1` 要增加 4A 的构建（`dotnet build`，不是 csc）和复制清单（18.2）。
+
+### 18.12 后续顺序
+
+1. （已完成）确认本节，选定 Q1 = A、Q2 = 推荐。
+2. 写基准 `tests/benchmarks/test_module_2b_vm.ps1`（STEP 2，验收标准 18.9）。
+3. 4A 的 Q2 修改与测试 A19（进行中，单独基准）。
+4. 写 2B 代码（18.4、18.8），运行全部基准（STEP 5）。
+5. 更新 `deploy.ps1`、USAGE.md、CLAUDE.md。

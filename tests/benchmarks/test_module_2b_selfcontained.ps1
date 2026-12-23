@@ -110,6 +110,11 @@ function Invoke-Bounded([string]$exe, [string[]]$argList, [int]$watchdogMs) {
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    # bs.exe writes its Chinese text in the system OEM code page (936 = GBK on this machine).
+    # Read its output with that same code page. Without this, .NET reads the output with the
+    # console code page of the calling shell (65001 in the failing run), and the Chinese words do not match.
+    $psi.StandardOutputEncoding = [Text.Encoding]::GetEncoding(936)
+    $psi.StandardErrorEncoding = [Text.Encoding]::GetEncoding(936)
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
     [void]$p.Start()
