@@ -21,6 +21,8 @@
 #             CV2 no Avalonia or CompiledAvaloniaXaml type; no '<' or '{' in any candidate name
 #             CV3 every candidate is "eligible" in vm-candidates-report.json
 #             CV4 --out not empty: exit 64 (existing file kept); input missing: 66; .NET Framework input: 65
+#             CV5 nested types: vm-candidates lists NestedLib.Holder+Inner::Twice (exit 0); nothing under the Avalonia
+#                 namespace (nested Avalonia.Fake.Shell/Hidden) is listed; 4A accepts the 1A spelling NestedLib.Holder/Inner
 #                 (the last two must not create --out)
 #
 # Every bs run has a watchdog: 60 s (V7: 180 s). A run still alive then is killed with its tree and its check fails.
@@ -316,6 +318,44 @@ $cv4Ok = ($rC4a.Code -eq 64) -and $c4aKept
 $cv4Ok = $cv4Ok -and ($rC4b.Code -eq 66) -and (-not (Test-Path -LiteralPath $cand5))
 $cv4Ok = $cv4Ok -and ($rC4c.Code -eq 65) -and (-not (Test-Path -LiteralPath $cand6))
 Check "CV" "CV4 --out not empty: 64 (file kept); input missing: 66; .NET Framework input: 65; the last two create no --out" $cv4Ok ("exit " + $rC4a.Code + " / " + $rC4b.Code + " / " + $rC4c.Code)
+
+# CV5: nested types. A nested type is written in the 1A form (Outer/Inner) and 4A must accept it;
+# a nested type under an Avalonia namespace must not be listed (1A gives nested types an empty namespace).
+$nestSrc = Join-Path $fx "NestedLib.cs"
+$nestDll = Join-Path $fx "NestedLib.dll"
+$nestCode = '[assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v8.0")]' + "`r`n" +
+    'namespace NestedLib { public static class Holder { public class Inner { public static int Twice(int x) { return x * 2; } } } }' + "`r`n" +
+    'namespace Avalonia.Fake { public static class Shell { public class Hidden { public static int Thrice(int x) { return x * 3; } } } }' + "`r`n"
+[System.IO.File]::WriteAllText($nestSrc, $nestCode, $utf8NoBom)
+$ErrorActionPreference = "Continue"
+$nestBuild = (& $csc /nologo /target:library ("/out:" + $nestDll) $nestSrc 2>&1 | Out-String)
+$nestBuildCode = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($nestBuildCode -ne 0 -or -not (Test-Path -LiteralPath $nestDll)) {
+    Write-Host "[csc failed] $nestBuild" -ForegroundColor Red
+    exit 2
+}
+# 4A needs <name>.runtimeconfig.json next to the input; the fake library is never run, so the sample's file is enough.
+Copy-Item -LiteralPath (Join-Path $sample8Out "Sample.runtimeconfig.json") -Destination (Join-Path $fx "NestedLib.runtimeconfig.json") -Force
+$cand7 = Join-Path $runs "cand7_nested"
+$rC5 = Invoke-Bounded $bs @("vm-candidates", $nestDll, "--out", $cand7, "--bin-dir", $bin) 60000
+$nestCand = Read-JsonFile (Join-Path $cand7 "vm-candidates.json")
+$nestList = @()
+if ($null -ne $nestCand -and $null -ne $nestCand.methods) { $nestList = @($nestCand.methods) }
+$hasInner = @($nestList | Where-Object { (([string]$_.type) -eq "NestedLib.Holder+Inner") -and (([string]$_.method) -eq "Twice") }).Count -eq 1
+$avaloniaEntries = @($nestList | Where-Object { (([string]$_.type) -match 'Avalonia') }).Count
+# 4A also accepts the 1A spelling (Outer/Inner) of a nested type: a --report-only run with that spelling must find the method.
+$slashRules = Join-Path $fx "nested_slash_vm.json"
+[System.IO.File]::WriteAllText($slashRules, '{"schemaVersion":"0.1","methods":[{"type":"NestedLib.Holder/Inner","method":"Twice"}]}' + "`r`n", $utf8NoBom)
+$slashRep = Join-Path $runs "cand7_4a_slash_rep"
+New-Item -ItemType Directory -Force -Path $slashRep | Out-Null
+$rSlash = Invoke-Bounded (Join-Path $bin "module_4a.exe") @($nestDll, $slashRules, $slashRep, "--report-only") 60000
+$slashRepObj = Read-JsonFile (Join-Path $slashRep "vm-report.json")
+$slashRows = @()
+if ($null -ne $slashRepObj -and $null -ne $slashRepObj.methods) { $slashRows = @($slashRepObj.methods) }
+$slashEligible = @($slashRows | Where-Object { (([string]$_.type) -eq "NestedLib.Holder+Inner") -and (([string]$_.method) -eq "Twice") -and (([string]$_.status) -eq "eligible") }).Count -eq 1
+$cv5Ok = ($rC5.Code -eq 0) -and $hasInner -and ($avaloniaEntries -eq 0) -and ($rSlash.Code -eq 0) -and $slashEligible
+Check "CV" "CV5 nested types: vm-candidates lists NestedLib.Holder+Inner::Twice (exit 0), no Avalonia.Fake entry; 4A accepts NestedLib.Holder/Inner (report-only exit 0, row eligible)" $cv5Ok ("candidates " + $nestList.Count + ", Avalonia entries " + $avaloniaEntries + ", 4A slash exit " + $rSlash.Code + ", eligible row " + $slashEligible)
 
 # ---------- protect with --vm: V6, V8, V9 (success path) ----------
 $vmFile = $candFile1

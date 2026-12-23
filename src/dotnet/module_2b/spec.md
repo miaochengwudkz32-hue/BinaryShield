@@ -499,7 +499,7 @@ bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]
 
 - 输入：.NET 8 托管 DLL，通常是某次 `bs protect` 生成的 `out\protected\<程序>.dll`。名字必须是最终名字。
 - `--out` 必须不存在或为空（否则 64）；由工具创建。
-- 流程：1A 读取清单 → 对每个非 Avalonia（1A 的 `skip` 为假）、非编译器生成、非泛型的类型，列出清单中每个不以 `<` 开头的方法名 → 4A `--report-only`（临时目录）→ 只保留状态为 `eligible` 的（类型, 方法）。同名方法只要有一行不合格，整个名字不列入。
+- 流程：1A 读取清单 → 对每个非 Avalonia（1A 的 `skip` 为假，且嵌套类型的最外层命名空间不是 Avalonia 或 CompiledAvaloniaXaml；1A 对嵌套类型记 skip=false，这是 1A 的已知缺口）、非编译器生成、非泛型的类型，列出清单中每个不以 `<` 开头的方法名 → 4A `--report-only`（临时目录）→ 只保留状态为 `eligible` 的（类型, 方法）。同名方法只要有一行不合格，整个名字不列入。
 - 输出：
   - `vm-candidates.json`：vm.json 格式，只含合格的规则，按类型名与方法名排序。
   - `vm-candidates-report.json`：4A 的报告，包含全部行（不合格的带原因码）。
@@ -525,6 +525,7 @@ bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]
 - CV2：候选名单中没有 Avalonia 或 `CompiledAvaloniaXaml` 命名空间的类型；名字中没有 `<` 和 `{`。
 - CV3：候选名单的每一条都在 `vm-candidates-report.json` 中为 `eligible`。
 - CV4：`--out` 已存在且非空 → 64；输入缺失 → 66；.NET Framework 输入 → 65。
+- CV5（2026-12-23 增补）：嵌套类型在候选名单中写成 4A 的形式（`NestedLib.Holder+Inner`，与 4A 报告一致），候选名单列出它（退出码 0）；Avalonia 命名空间（含嵌套类型，例如 `Avalonia.Fake.Shell/Hidden`）的类型不列出；4A 的 `--report-only` 接受 1A 的写法（`NestedLib.Holder/Inner`），该方法为 eligible。
 
 ### 18.10 不做的事（v1 范围外）
 

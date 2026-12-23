@@ -359,7 +359,7 @@ bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\run2" --obfuscar "C:\t
 
 注意：`bs.exe` 目前不调用 3A。4A 只在给出 `--vm` 时调用（见上文和第 16 节）。
 
-**2026-12-23 更新**：`--vm` 与 `vm-candidates` 的基准 `tests\benchmarks\test_module_2b_vm.ps1`：V 11/11、CV 4/4 PASS，退出码 0（不需要 `-RunUi`）。在 WSL Ubuntu（.NET 8.0.34 运行时，非 UI）上运行 Sample 控制台程序的普通版、仅 Obfuscar 版和 `--vm` 版，输出相同。这个发行版没有 ICU，运行时需设置 `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`（只影响运行环境，不影响保护结果）。Avalonia 程序的 `--vm` 版尚未做 UI 测试。
+**2026-12-23 更新**：`--vm` 与 `vm-candidates` 的基准 `tests\benchmarks\test_module_2b_vm.ps1`：V 11/11、CV 5/5 PASS，退出码 0（不需要 `-RunUi`）。嵌套类型在候选名单中写成 `Outer+Inner`（与 4A 报告一致）；4A 两种写法（`Outer/Inner` 与 `Outer+Inner`）都接受。在 WSL Ubuntu（.NET 8.0.34 运行时，非 UI）上运行 Sample 控制台程序的普通版、仅 Obfuscar 版和 `--vm` 版，输出相同。这个发行版没有 ICU，运行时需设置 `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`（只影响运行环境，不影响保护结果）。Avalonia 测试程序（`tests/dotnet8_avalonia`）的 `--vm` 版：候选名单 23 个方法，`protect --vm` 退出码 0，v1、v2 与 n1–n6 全部 PASS；视图模型成员的非 UI 检查输出与普通版相同。窗口和 XAML 绑定尚未做 UI 测试。
 
 ## 15. 原生 EXE 字符串保护（模块 3A）
 

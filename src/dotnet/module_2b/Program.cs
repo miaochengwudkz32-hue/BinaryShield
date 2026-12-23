@@ -1054,6 +1054,9 @@ namespace BinaryShield.Module2B
                     if (IsTrue(Get(t, "skip"))) continue;
                     string full = GetString(t, "fullName");
                     if (full == null || full.IndexOfAny(new char[] { '<', '{', '`' }) >= 0) continue;
+                    if (InAvaloniaNamespace(full)) continue;   // 1A 对嵌套类型记 skip=false，所以这里按最外层类型的命名空间再判断
+                    // 嵌套类型统一写成 4A 的形式 Outer+Inner（4A 的报告也用这个形式；1A 用 Outer/Inner）。
+                    string tname = full.Replace('/', '+');
                     List<object> ms = AsList(Get(t, "methods"));
                     if (ms == null) continue;
                     foreach (object mo in ms)
@@ -1061,10 +1064,10 @@ namespace BinaryShield.Module2B
                         string mn = GetString(AsDict(mo), "name");
                         if (mn == null || mn.StartsWith("<", StringComparison.Ordinal)) continue;
                         SortedSet<string> set;
-                        if (!byType.TryGetValue(full, out set))
+                        if (!byType.TryGetValue(tname, out set))
                         {
                             set = new SortedSet<string>(StringComparer.Ordinal);
-                            byType[full] = set;
+                            byType[tname] = set;
                         }
                         set.Add(mn);
                     }
@@ -1136,6 +1139,18 @@ namespace BinaryShield.Module2B
             {
                 try { Directory.Delete(tmp, true); } catch (Exception) { }
             }
+        }
+
+        // 类型名的命名空间：嵌套类型取最外层类型（1A 的写法 Outer/Inner）。与 1A 的 IsExcluded 规则相同。
+        private static bool InAvaloniaNamespace(string fullName)
+        {
+            string outer = fullName;
+            int slash = outer.IndexOf('/');
+            if (slash >= 0) outer = outer.Substring(0, slash);
+            int dot = outer.LastIndexOf('.');
+            string ns = dot < 0 ? string.Empty : outer.Substring(0, dot);
+            return ns == "Avalonia" || ns.StartsWith("Avalonia.", StringComparison.Ordinal)
+                || ns == "CompiledAvaloniaXaml" || ns.StartsWith("CompiledAvaloniaXaml.", StringComparison.Ordinal);
         }
 
         // vm.json 文本，每条规则一行，便于用户编辑。格式与 4A 规格第 3 节一致。

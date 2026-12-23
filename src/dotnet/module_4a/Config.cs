@@ -58,7 +58,8 @@ namespace BsVm.Rewriter
                     string tp = t.GetString();
                     string mp = m.GetString();
                     if (string.IsNullOrEmpty(tp) || string.IsNullOrEmpty(mp)) throw new RuleRefusal("vm.json entry is empty");
-                    cfg.Rules.Add(new KeyValuePair<Regex, Regex>(Wildcard(tp), Wildcard(mp)));
+                    // 1A 写嵌套类型为 Outer/Inner，AsmResolver 的 FullName 为 Outer+Inner。两种写法等价（spec 3）。
+                    cfg.Rules.Add(new KeyValuePair<Regex, Regex>(Wildcard(tp.Replace('/', '+')), Wildcard(mp)));
                     cfg.RuleTexts.Add(tp + " :: " + mp);
                 }
                 return cfg;

@@ -70,7 +70,7 @@ module_4a.exe <输入程序集> <vm.json> <输出目录> [--report-only]
 }
 ```
 
-`type` 为完整类型名，`method` 为方法名；两者都支持 `*` 和 `?` 通配符。
+`type` 为完整类型名，`method` 为方法名；两者都支持 `*` 和 `?` 通配符。嵌套类型可以写成 1A 的形式（`Outer/Inner`）或 4A 报告里的形式（`Outer+Inner`），两者等价。
 
 **硬规则（`vm.json` 不能覆盖）**
 - 命名空间匹配 `^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z` 的类型永远不改写。白名单选中了这些类型 → 退出码 65，不静默忽略。（与 Module 2A、CLAUDE.md 的 Avalonia 规则一致。）
