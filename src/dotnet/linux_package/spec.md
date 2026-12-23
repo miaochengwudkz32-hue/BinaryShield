@@ -1,6 +1,6 @@
 # Linux 交付打包 — spec（STEP 1，已确认）
 
-**状态：STEP 1 已确认（2026-12-22）。** L1–L4 按推荐确认。STEP 2 基准：`tests/benchmarks/test_linux_package.ps1`。**STEP 3–5 完成（2026-12-22）：** 构建脚本 `build_linux_package.ps1` 和安装说明模板已写（细节见 §3.2）。基准 16 项检查 0 FAIL，**P6 NOT RUN**（需要 `-RunUi`，会移动鼠标，等用户同意）。STEP 6 自审未发现需要修改的问题。**模块未完成**：P6 未跑，STEP 8 交叉审查未做。
+**状态：STEP 1 已确认（2026-12-22）。** L1–L4 按推荐确认。STEP 2 基准：`tests/benchmarks/test_linux_package.ps1`。**STEP 3–5 完成（2026-12-22）：** 构建脚本 `build_linux_package.ps1` 和安装说明模板已写（细节见 §3.2）。**基准 17 项检查 0 FAIL、0 NOT RUN（`-RunUi`，2026-12-22）**：P6 在解锁桌面上通过，plain 与 package 各 10/10，鼠标输入只落在 ListDemo 上。STEP 6 自审未发现需要修改的问题。STEP 8：DeepSeek 审过一次摘录（回复"没有发现真实缺陷"）；Claude 审查暂不做。
 **名称**：linux_package（未编号，L4 已确认）。**位置**：`src/dotnet/linux_package/`（L4 已确认）。
 
 ## 1. 目的

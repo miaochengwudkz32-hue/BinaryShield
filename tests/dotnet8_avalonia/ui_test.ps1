@@ -9,6 +9,8 @@
 #                       window is shown through WSLg as a normal Windows window, so the same
 #                       mouse input and screenshots apply. ExePath must be the Windows path
 #                       of that same file, because the app writes its log next to it.
+#                       The same focus and point checks apply as in Windows mode: no input is sent
+#                       if ListDemo is not in front, or a click or wheel point is over another window.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File ui_test.ps1 -ExePath <path\ListDemo.exe> -OutDir <dir> -Label <name>
@@ -39,6 +41,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Any error that stops the script (for example a capture that keeps failing) must still stop the app.
+# Without this, the failed P6 runs on 2026-12-22 left ListDemo running in WSL.
+trap {
+    if ($linuxMode) { & wsl.exe -d Ubuntu -- pkill -x ListDemo | Out-Null }
+    if ($proc -and -not $proc.HasExited) { try { $proc.Kill() } catch { } }
+    "SUMMARY: FAIL ($Label) - script error, app stopped: $($_.Exception.Message)"
+    exit 1
+}
 Add-Type -AssemblyName System.Drawing
 
 Add-Type -TypeDefinition @"
@@ -155,9 +165,9 @@ function Stop-App {
     if ($proc -and -not $proc.HasExited) { try { $proc.Kill() } catch { } }
 }
 
-# Give focus back to the window that was in front before the test (Windows mode only).
+# Give focus back to the window that was in front before the test (both modes).
 function Restore-Focus {
-    if (-not $linuxMode -and $origFg -ne [IntPtr]::Zero) { [Native]::ForceForeground($origFg) }
+    if ($origFg -ne [IntPtr]::Zero) { [Native]::ForceForeground($origFg) }
 }
 
 # Wait for the main window
@@ -200,32 +210,27 @@ function Wait-ScreenStable([IntPtr]$hwnd) {
 $settleTicks = Wait-ScreenStable $hwnd
 Check "UI rendered and stable before input" ($settleTicks -gt 0) "stable after $settleTicks x 500 ms"
 
-if ($linuxMode) {
-    [void][Native]::SetForegroundWindow($hwnd)
-} else {
-    # Windows: mouse input goes to the window in front, so ListDemo must be in front before any input.
-    [Native]::ForceForeground($hwnd)
-}
+# Both modes: mouse input goes to the window in front, so ListDemo must be in front before any input.
+# (Linux mode used a plain SetForegroundWindow until 2026-12-22; it did not bring the WSLg window to the front.)
+[Native]::ForceForeground($hwnd)
 Start-Sleep -Milliseconds 300
 $r = New-Object Native+RECT
 [void][Native]::GetWindowRect($hwnd, [ref]$r)
-if (-not $linuxMode) {
-    $front = ([Native]::GetForegroundWindow() -eq $hwnd)
-    Check "ListDemo is in front before input" $front "if not, no mouse input was sent"
-    if (-not $front) {
-        Stop-App
-        Restore-Focus
-        "SUMMARY: FAIL ($Label) - ListDemo could not be brought to the front; no mouse input was sent"
-        exit 1
-    }
+$front = ([Native]::GetForegroundWindow() -eq $hwnd)
+Check "ListDemo is in front before input" $front "if not, no mouse input was sent (the screen may be locked)"
+if (-not $front) {
+    Stop-App
+    Restore-Focus
+    "SUMMARY: FAIL ($Label) - ListDemo could not be brought to the front; no mouse input was sent"
+    exit 1
 }
 $shotStart = Join-Path $shotDir "01_start.png"
 Save-WindowShot $hwnd $shotStart
 
-# Button clicks with real mouse input. Windows: a click is sent only if its point is over ListDemo.
+# Button clicks with real mouse input. In both modes a click is sent only if its point is over ListDemo.
 $cx = $r.Left + $ButtonX
 $cy = $r.Top + $ButtonY
-if (-not $linuxMode -and ([Native]::RootWindowAt($cx, $cy) -ne $hwnd)) {
+if ([Native]::RootWindowAt($cx, $cy) -ne $hwnd) {
     Check "click point is over ListDemo" $false "point=($cx,$cy) is over another window; no click was sent"
     Stop-App
     Restore-Focus
@@ -247,7 +252,7 @@ Save-WindowShot $hwnd $shotClicks
 # Wheel scroll over the middle of the window (the list fills the lower part)
 $lx = $r.Left + [int](($r.Right - $r.Left) / 2)
 $ly = $r.Top + [int](($r.Bottom - $r.Top) * 0.6)
-if (-not $linuxMode -and ([Native]::RootWindowAt($lx, $ly) -ne $hwnd)) {
+if ([Native]::RootWindowAt($lx, $ly) -ne $hwnd) {
     Check "wheel point is over ListDemo" $false "point=($lx,$ly) is over another window; no wheel input was sent"
     Stop-App
     Restore-Focus
