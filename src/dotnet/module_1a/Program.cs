@@ -151,7 +151,7 @@ namespace BinaryShield.Module1A
             foreach (TypeDef type in mod.GetTypes())
             {
                 typeCount++;
-                string ns = S(type.Namespace);
+                string ns = EffectiveNamespace(type);
                 bool skip = IsExcluded(ns);
                 if (skip) skippedTypeCount++;
 
@@ -216,6 +216,16 @@ namespace BinaryShield.Module1A
             root.Add("summary", summary);
 
             return root;
+        }
+
+        // 嵌套类型在元数据里没有自己的命名空间（dnlib 的 Namespace 为空）。这里取最外层类型的命名空间，
+        // 与 .NET 的 Type.Namespace 一致，skip 也按它判断。循环上限只防御损坏的元数据（正常的嵌套深度远小于此）。
+        private static string EffectiveNamespace(TypeDef type)
+        {
+            TypeDef outer = type;
+            for (int depth = 0; depth < 256 && outer.DeclaringType != null; depth++)
+                outer = outer.DeclaringType;
+            return S(outer.Namespace);
         }
 
         // Avalonia rule (CLAUDE.md): exactly "Avalonia" or "Avalonia.*", and exactly "CompiledAvaloniaXaml"

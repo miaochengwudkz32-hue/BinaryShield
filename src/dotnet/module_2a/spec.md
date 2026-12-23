@@ -371,7 +371,7 @@
 - **Obfuscar 多模块**：跨模块的引用改名，以及反射（ReactiveUI、Prism、DI）依赖的类型名，只能在真实应用上验证。基准的端到端测试只覆盖小夹具。
 - **Avalonia 程序集在多模块配置中的行为**：基准 D8 只检查 1A 的 skip 标记，不检查 Obfuscar 的实际输出。Obfuscar 对它们的改动需要在端到端中确认。
 - **Obfuscar 不隐藏 `const` 字符串（2026-12-20 实测；限制来自 Obfuscar，不是 2A 或目录模式）**：Obfuscar 的字符串隐藏只处理 IL 中的 `ldstr`。`const string` 的值存放在元数据的 Constant 表中，不会被隐藏，保护后的 DLL 仍能用字节搜索找到明文。证据：同一个 DLL，`const` 版本的明文仍然存在；改为 `static readonly` 后明文消失；对 `const` 版本加 `HideStrings=true` 或把 `KeepPublicApi` 改为 false，结果都不变；清单模式（未改动的 2A）同样存在。对策：2A 不自己实现字符串加密（CLAUDE.md 禁止）。目标程序中若有敏感的 `const` 字符串，需要单独评估。基准 fixture 因此改用 `static readonly`，E5b 测的是 Obfuscar 实际隐藏的范围。
-- **嵌套类型的检查盲区（复核发现，已知限制）**：1A 对嵌套类型报告 `namespace=""`、`skip=false`（`fullName` 形如 `Outer/Inner`）。2A 的一致性检查只比较顶层类型，嵌套类型不参与检查。Obfuscar 按外层类型的命名空间处理它们（测试中嵌套于 `Avalonia.Fake.Outer` 的 `InnerSecret` 名字被保留）。输出正确，但检查覆盖不到。
+- **嵌套类型的检查盲区（复核发现，2026-12-23 已修复）**：修复前，1A 对嵌套类型报告 `namespace=""`、`skip=false`，2A 的一致性检查因此不覆盖它们。修复后 1A 取最外层类型的命名空间（见 1A 规格第 11 节），嵌套类型与顶层类型一样参与检查。2A 的代码没有改：对 `skip:true` 且 `namespace` 为空的类型，2A 仍以退出码 65 拒绝。Obfuscar 按外层类型的命名空间处理它们（测试中嵌套于 `Avalonia.Fake.Outer` 的 `InnerSecret` 名字被保留）。
 - **`*.exe` 被静默忽略（复核发现，已知限制）**：目录模式只列出 `*.dll`；目录中的 `.exe` 不出现在纳入或跳过列表中（实测：`Tiny.exe` 未被列出）。对 .NET 8 的 apphost 影响小。
 - **`--exclude` 模式的回溯（复核发现，已知限制）**：`GlobMatch` 把通配符转成正则，连续的 `*` 会造成指数级回溯。实测：40 字符文件名，5 个 `*` 约 16 ms，6 个约 124 ms，7 个约 690 ms；60 字符文件名，6 个 `*` 约 1.4 s，7 个约 11.4 s。只有操作者传入的模式会触发，结果是变慢，不是输出错误。改为迭代的通配符匹配即可消除，未改。
 - **1A 无超时，输出无上限（代码阅读，未测）**：子进程的 stdout 与 stderr 全部缓存在内存中；1A 挂起时 2A 会一直等待。

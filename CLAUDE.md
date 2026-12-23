@@ -235,6 +235,8 @@ Explain key decisions in plain language as you go.
 
 **Module 1A rule fix — DONE (`72bebc3`)**: 1A also marks `CompiledAvaloniaXaml` and `CompiledAvaloniaXaml.*` as `skip` (same as the Avalonia rule). Benchmark 6/6; 1B regression passes.
 
+**Module 1A nested-type fix — DONE 2026-12-23 (commit `deda2b5`)**: nested types take the namespace of their outermost type, so the Avalonia rule covers them. Benchmark `tests/benchmarks/test_module_1a.ps1` N1–N2 PASS (1A spec section 11). 1B and 2A code unchanged.
+
 **Module 1A D4 (damaged file) — DONE 2026-12-21 (commits `9b637c2`, `a8c2ac5`, and the 2026-12-21 commit that adds the read-race fix and the header-size rule; hash in `git log`):** a damaged managed DLL exits 65 (`isManaged: null`); a native PE exits 0 (`isManaged: false`); an unreadable file exits 66 (also when the file cannot be opened after a failed load). A PE with fewer than 15 data directories, or an optional header that cannot hold all `NumberOfRvaAndSizes` entries, exits 65 (user decision 2026-12-21). Benchmark `tests/benchmarks/test_module_1a.ps1`: all PASS (D4-1 to D4-14, 2026-12-21). The read-race branch (file unreadable between the open check and the read) is not covered by a benchmark; it is checked by reading the code only.
 
 **Real-app verification — PASSED** (`6ce4b71`, see the progress log 2026-11-01):

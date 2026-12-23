@@ -11,6 +11,7 @@
 #   6. 陷阱命名空间（AvaloniaApp、CompiledAvaloniaXamlHelper、MyApp.Avalonia）skip = false
 #   D4-1..D4-5（2026-12-21，决定 D4，spec 第 10 节）：损坏的文件非零退出码、写出 JSON、isManaged 为 null；原生 PE 与托管程序保持退出码 0。
 #   D4-7..D4-14（2026-12-21，用户确认）：项数少于 15，或可选头装不下 NumberOfRvaAndSizes 声明的全部项 → 65；项数为 15 与 32 位原生 PE 仍为原生（退出码 0）。
+#   N1..N2（2026-12-23）：嵌套类型的 namespace 取外层类型的命名空间，skip 按它判断（样本 tests\test_files\sample_nested_src.cs，用 csc 编译到临时目录）。
 
 $here    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root    = (Resolve-Path (Join-Path $here '..\..')).Path
@@ -102,6 +103,64 @@ if (-not (Test-Path $sampleXaml)) {
     $trapBad = @($traps | Where-Object { $_.skip })
     Check '6. 陷阱命名空间（AvaloniaApp / CompiledAvaloniaXamlHelper / MyApp.Avalonia）skip=false' (($traps.Count -eq 3) -and ($trapBad.Count -eq 0)) "陷阱类型 $($traps.Count) 个, 误排除 $($trapBad.Count) 个"
 }
+
+# --- 第三组（2026-12-23，修复 1A 的嵌套类型缺口）：嵌套类型的 namespace 取最外层类型的命名空间，skip 按它判断 ---
+# dnlib 给嵌套类型的 Namespace 为空；修复前 1A 把 Avalonia 内的嵌套类型记为 skip=false。样本：tests\test_files\sample_nested_src.cs（用 csc 编译到临时目录）。
+$cscExe   = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$nestSrc  = Join-Path $root 'tests\test_files\sample_nested_src.cs'
+$nestDir  = Join-Path ([IO.Path]::GetTempPath()) ('bs_1a_nested_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $nestDir | Out-Null
+$nestDll  = Join-Path $nestDir 'sample_nested.dll'
+$nestJson = Join-Path $nestDir 'sample_nested.output.json'
+$nestBuilt = $false
+if ((Test-Path -LiteralPath $cscExe) -and (Test-Path -LiteralPath $nestSrc)) {
+    & $cscExe /nologo /target:library /platform:anycpu ("/out:" + $nestDll) $nestSrc | Out-Null
+    $nestBuilt = (($LASTEXITCODE -eq 0) -and (Test-Path -LiteralPath $nestDll))
+}
+if (-not $nestBuilt) {
+    Check 'N1 嵌套于 Avalonia / CompiledAvaloniaXaml 的类型：skip=true，namespace 为外层类型的命名空间' $false 'csc 不可用或样本编译失败'
+    Check 'N2 嵌套于陷阱命名空间的类型：skip=false，namespace 为外层类型的命名空间' $false 'csc 不可用或样本编译失败'
+} else {
+    & $tool $nestDll $nestJson
+    $nestExit = $LASTEXITCODE
+    $nestTypes = @()
+    $nj = $null
+    if (Test-Path -LiteralPath $nestJson) { try { $nj = Get-Content -LiteralPath $nestJson -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $nj = $null } }
+    if ($nj) {
+        foreach ($asm in @($nj.assemblies)) {
+            foreach ($mod in @($asm.modules)) {
+                foreach ($t in @($mod.types)) { $nestTypes += $t }
+            }
+        }
+    }
+    # 期望：fullName（1A 的写法为 Outer/Inner）→ 外层类型的命名空间
+    $wantAv = @(
+        @{ Full = 'Avalonia.Fake.Shell/Hidden';            Ns = 'Avalonia.Fake' },
+        @{ Full = 'Avalonia.Fake.Shell/Hidden/Deeper';     Ns = 'Avalonia.Fake' },
+        @{ Full = 'CompiledAvaloniaXaml.XamlHolder/Inner'; Ns = 'CompiledAvaloniaXaml' }
+    )
+    $wantTrap = @(
+        @{ Full = 'MyApp.Plain/Nested2';      Ns = 'MyApp' },
+        @{ Full = 'AvaloniaApp.Trap/Nested3'; Ns = 'AvaloniaApp' }
+    )
+    $avBadList = @()
+    foreach ($w in $wantAv) {
+        $f = @($nestTypes | Where-Object { $_.fullName -ceq $w.Full })
+        if ($f.Count -ne 1) { $avBadList += ($w.Full + ': 未找到'); continue }
+        if ((-not $f[0].skip) -or ($f[0].namespace -cne $w.Ns)) { $avBadList += ($w.Full + ': namespace=' + $f[0].namespace + ', skip=' + $f[0].skip) }
+    }
+    $avDetail = if ($avBadList.Count -eq 0) { '3 个嵌套类型全部正确' } else { $avBadList -join '; ' }
+    Check 'N1 嵌套于 Avalonia / CompiledAvaloniaXaml 的类型：skip=true，namespace 为外层类型的命名空间' (($nestExit -eq 0) -and ($avBadList.Count -eq 0)) ("工具退出码=$nestExit; " + $avDetail)
+    $trapBadList = @()
+    foreach ($w in $wantTrap) {
+        $f = @($nestTypes | Where-Object { $_.fullName -ceq $w.Full })
+        if ($f.Count -ne 1) { $trapBadList += ($w.Full + ': 未找到'); continue }
+        if (($f[0].skip -ne $false) -or ($f[0].namespace -cne $w.Ns)) { $trapBadList += ($w.Full + ': namespace=' + $f[0].namespace + ', skip=' + $f[0].skip) }
+    }
+    $trapDetail = if ($trapBadList.Count -eq 0) { '2 个嵌套类型全部正确' } else { $trapBadList -join '; ' }
+    Check 'N2 嵌套于陷阱命名空间的类型：skip=false，namespace 为外层类型的命名空间' (($nestExit -eq 0) -and ($trapBadList.Count -eq 0)) ("工具退出码=$nestExit; " + $trapDetail)
+}
+Remove-Item -LiteralPath $nestDir -Recurse -Force -ErrorAction SilentlyContinue
 
 # --- D4（2026-12-21，决定 D4，spec 第 10 节）：损坏的文件必须非零退出，并写出 JSON ---
 $d4Dir = Join-Path ([IO.Path]::GetTempPath()) ('bs_1a_d4_' + [guid]::NewGuid().ToString('N').Substring(0, 8))

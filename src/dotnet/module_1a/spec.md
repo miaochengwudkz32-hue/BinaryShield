@@ -2,6 +2,7 @@
 
 > 状态：**已确认并实现**（第 1–9 节）。2026-11-20 修订 Avalonia 规则（加入 `CompiledAvaloniaXaml`，见第 5 节），基准 6/6 通过（`tests/benchmarks/test_module_1a.ps1`）。1B 基准回归通过。
 > **第 10 节（D4，损坏文件）：2026-12-21 按推荐确认并已实现。** 损坏文件退出码 65（`isManaged: null`）；原生 PE 退出码 0（`isManaged: false`）；无法读取的文件退出码 66。基准 `tests/benchmarks/test_module_1a.ps1` 的 D4 组全部 PASS。
+> **第 11 节（嵌套类型，2026-12-23）：已实现。** 嵌套类型的 `namespace` 取最外层类型的命名空间，`skip` 按它判断。基准 `tests/benchmarks/test_module_1a.ps1` 的 N1、N2 通过（修复前两项失败）。
 > 对应版本：v0.1 · 日期：2026-11-01
 
 ---
@@ -116,6 +117,7 @@ UTF-8 编码的合法 JSON。建议结构如下（字段名可在确认阶段调
 - 命名空间正好等于 `CompiledAvaloniaXaml`，或以 `CompiledAvaloniaXaml.` 开头 → `skip: true`（**2026-11-20 修订**：与 CLAUDE.md 的 Avalonia 规则一致。此前 1A 漏了这一条，而 2A 和 1B 都已排除它）。
 - 不应被排除的陷阱：`AvaloniaApp`、`CompiledAvaloniaXamlHelper`、`MyApp.Avalonia` 必须 `skip: false`（只匹配精确名字或点分子命名空间，不做前缀匹配）。
 - 被跳过的类型：其方法与字符串**照常列出**，但 `skip: true`；后续任何模块在任何情况下都不得对其做转换。
+- 嵌套类型（`Outer/Inner`）：元数据中没有自己的命名空间。按第 11 节取最外层类型的命名空间判断 `skip`（2026-12-23 修复）。
 - 大小写：命名空间按**精确大小写**匹配 `Avalonia`（.NET 命名空间区分大小写）。
 
 ---
@@ -129,7 +131,7 @@ UTF-8 编码的合法 JSON。建议结构如下（字段名可在确认阶段调
 | 加壳/加密致 dnlib 抛异常 | 捕获，报告失败原因，非 0 退出 |
 | 无方法体的方法 | `hasBody: false`，空字符串列表 |
 | 全局命名空间（空命名空间） | `namespace: ""`，`skip: false` |
-| 嵌套类型 | `fullName` 含外层类型名，`isNested: true` |
+| 嵌套类型 | `fullName` 含外层类型名，`isNested: true`；`namespace` 为最外层类型的命名空间（第 11 节） |
 | `<Module>` 全局类型 | 照常列出 |
 | 泛型类型 / 方法 | 列出，`signature` 带泛型信息 |
 | 多模块程序集 | 遍历全部 module |
@@ -160,6 +162,7 @@ UTF-8 编码的合法 JSON。建议结构如下（字段名可在确认阶段调
 - [ ] 输出是合法、可解析的 JSON
 - [ ] （2026-11-20 新增）所有 `CompiledAvaloniaXaml` 与 `CompiledAvaloniaXaml.*` 的条目 `skip = true`（`tests/test_files/sample_xaml.dll`，由 `sample_xaml_src.cs` 编译）
 - [ ] （2026-11-20 新增）陷阱命名空间 `AvaloniaApp`、`CompiledAvaloniaXamlHelper`、`MyApp.Avalonia` 的条目 `skip = false`
+- [x] （2026-12-23 新增）嵌套类型：嵌套于 `Avalonia.*` 或 `CompiledAvaloniaXaml` 的条目 `skip = true`，`namespace` 为外层类型的命名空间；嵌套于陷阱命名空间的条目 `skip = false`（`tests/test_files/sample_nested_src.cs`，基准 N1、N2）
 
 ---
 
@@ -261,3 +264,21 @@ D4-1 至 D4-3 检查退出码为 65，并检查 `isManaged` 为 null、`error` �
   - 偏移计算与越界检查（`opt+2`、`countAt+4`、`cli+8`）：逐项核对，无误。
 - 竞争修正后重跑：`deploy.ps1` 退出码 0；`test_module_1a.ps1` 全部 PASS（退出码 0）；`test_module_1c.ps1` 全部 PASS（退出码 0）。修正的分支未被基准覆盖（只能靠读代码）。修正在 2026-12-21 续 3 的提交中（见 `git log`）。
 - 2026-12-21（续 3）：用户确认收紧 10.3 规则 2：可选头装不下 `NumberOfRvaAndSizes` 声明的全部项 → 损坏（65）。`IsNativePe` 的检查改为：`SizeOfOptionalHeader` ≥ 固定部分（PE32 为 96，PE32+ 为 112）+ 项数 × 8。基准新增 D4-12 至 D4-14（边界值 232 与 216）。红跑（改代码前的构建）：D4-12 至 D4-14 失败（退出码 0，`isManaged` 为 false），其余通过。改代码后：`deploy.ps1` 退出码 0；`test_module_1a.ps1` 全部 PASS（退出码 0，检查 1–6 与 D4-1 至 D4-14）；`test_module_1c.ps1` 全部 PASS（退出码 0）；回归链（1B、2A、2A 目录、2B、2B 目录）全部 PASS，2B 目录退出码 4（DV 界面项 NOT RUN，与续 9 相同）。1C 的下游变化已实测（见 10.5）。
+
+## 11. 嵌套类型（2026-12-23，已实现）
+
+**问题。** 嵌套类型在元数据里没有自己的命名空间，dnlib 的 `Namespace` 为空。修复前，1A 对嵌套类型记录 `namespace: ""`，所以 `skip` 恒为 `false`。例如 `CompiledAvaloniaXaml.XamlIlContext/Context`1` 没有被排除。问题在运行 2B 的 `vm-candidates`（Avalonia 测试程序）时发现。
+
+**决定（用户于 2026-12-23 确认"修复 1A"，按推荐）。** 嵌套类型的 `namespace` 取最外层类型的命名空间（与 .NET 的 `Type.Namespace` 一致），`skip` 按这个命名空间判断。`fullName`（`Outer/Inner`）与 `isNested` 不变。
+
+**为什么这样定。**
+- 只改 `skip`、保留空的 `namespace` 不行：2A 对 `skip: true` 且 `namespace` 为空的类型以退出码 65 拒绝（`src/dotnet/module_2a/Program.cs` 的 `CollectSkipNamespaces`）。
+- 1B 收集的排除命名空间不变：嵌套类型所在的命名空间，其外层类型本来就是 `skip: true`，已在集合中。1B 本来就忽略空命名空间。
+- 2B 的 n2 检查比较 `skip: true` 类型的全名。输入与输出都用 1A 重新计算，两边按同一规则。
+- 2A 规格记录的测试显示 Obfuscar 按外层类型的命名空间处理嵌套类型，与这个规则一致。
+
+**实现。** `src/dotnet/module_1a/Program.cs` 的 `EffectiveNamespace(TypeDef)`：沿 `DeclaringType` 走到最外层，取它的 `Namespace`。循环上限 256 只防御损坏的元数据。
+
+**基准。** `tests/benchmarks/test_module_1a.ps1` 第三组：N1（Avalonia / CompiledAvaloniaXaml 内的嵌套类型，包括两层嵌套）与 N2（陷阱命名空间内的嵌套类型）。样本 `tests/test_files/sample_nested_src.cs` 由 csc 编译到临时目录。修复前 N1、N2 失败（`namespace` 为空，`skip` 为 false）；修复后两项通过，其余 1A 检查不变。
+
+**未覆盖。** 1B 的 ConfuserEx 规则（.NET Framework 路线）按 `namespace` 生成排除规则。ConfuserEx 是否也能按这个规则匹配到嵌套类型，本次没有验证（见 卡住日志）。.NET 8 路线（Obfuscar）的回归结果见 progress 续 31。
