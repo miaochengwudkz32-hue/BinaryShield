@@ -21,8 +21,9 @@
 #   Group X  a tool that cannot start maps to 75 (N-T6): X1 routing 1A; X2 step 1A; X3 single-file 2A; X4 Obfuscar (dotnet
 #            not on PATH); X5 .NET Framework route, 1C; X6 review 1A exits -1 (a real exit code): exit 3; X7 directory
 #            listing 2A; X8 step 6 1A; X9 step 7 2A; X10 directory Obfuscar; X11 directory step-10 review 1A exits -1:
-#            exit 3; X12 analyze 1A.
-#   Group W  another DLL's check of a single-file run (D3) times out: a WARN, exit 0 (N-W1). W1.
+#            exit 3; X12 analyze 1A; X13 review 1A exits int.MinValue+1: exit 3; X14 analyze 1A exits int.MinValue:
+#            exit 70; X15 1C exits int.MinValue+1: exit 70 (N-SENT).
+#   Group W  another DLL's check of a single-file run (D3) times out: a WARN, exit 0 (N-W1). W1; W2 the other DLL's 1A exits int.MinValue+1: exit 0, no cannot-check WARN (N-SENT).
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File test_module_2b.ps1 -ObfuscarDll <path>\tools\net8.0\any\GlobalTools.dll
@@ -611,7 +612,8 @@ if ($obfBuildCode -ne 0 -or -not (Test-Path -LiteralPath $fakeObfDll)) {
 # same arguments. When the arguments contain BS_PROXY_MARKER, it renames BS_PROXY_SABOTAGE (default: itself) to <file>.gone
 # after the real run, so the next start of that file fails: a real start failure. A call that also contains BS_PROXY_UNLESS
 # does not rename (TD7 uses it to skip the step-6 call). With BS_PROXY_MODE=exit-1 a marker call
-# returns -1 at once instead (a real exit code -1, which is not a start failure).
+# returns -1 at once instead (a real exit code -1, which is not a start failure). BS_PROXY_MODE=exit-minint and
+# exit-minint1 return int.MinValue and int.MinValue + 1 at once (real exit codes that equal the old sentinel values, N-SENT).
 $sabCs = @'
 using System;
 using System.Diagnostics;
@@ -625,7 +627,10 @@ public static class Program
         string self = Path.GetFileNameWithoutExtension(System.Reflection.Assembly.GetEntryAssembly().Location);
         string marker = Environment.GetEnvironmentVariable("BS_PROXY_MARKER") ?? "";
         bool hit = marker.Length > 0 && string.Join(" ", args).IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0;
-        if (hit && string.Equals(Environment.GetEnvironmentVariable("BS_PROXY_MODE"), "exit-1")) return -1;
+        string mode = Environment.GetEnvironmentVariable("BS_PROXY_MODE") ?? "";
+        if (hit && mode == "exit-1") return -1;
+        if (hit && mode == "exit-minint") return int.MinValue;        // 0x80000000, a real exit code (N-SENT)
+        if (hit && mode == "exit-minint1") return int.MinValue + 1;   // 0x80000001, a real exit code (N-SENT)
         string line = "";
         foreach (string a in args) { line += "\"" + a + "\" "; }
         int code;
@@ -1137,6 +1142,42 @@ try {
     $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('1A.*' + $xCant))
     Check "X" "X12 analyze, 1A cannot start: exit 75, start-failure text (N-T6)" $ok ("exit " + $r.Code)
 
+    # X13: single-file review, the 1A exits with int.MinValue + 1 (0x80000001, a real exit code). It FAILs like a real -1
+    # (X6): exit 3, output kept. Before the sentinels moved out of the int range, this value was read as a timeout (exit 75).
+    $x13Out = Join-Path $xRoot "x13_out"
+    # The sab stand-in, not proxy.exe: proxy.exe only knows exit-1 and would hang on this mode (test fix, 2026-12-24).
+    $x13Bin = New-SabBin "x13" "module_1a"
+    $env:BS_PROXY_MARKER = "manifest-protected"
+    $env:BS_PROXY_MODE = "exit-minint1"
+    $r = Invoke-Bounded $bs @("protect", $dll8, "--out", $x13Out, "--bin-dir", $x13Bin, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 3) -and (Test-Path -LiteralPath (Join-Path $x13Out "protected\Sample.dll"))
+    Check "X" "X13 single-file review: 1A exits int.MinValue+1 (0x80000001, a real exit code): exit 3, output kept (N-SENT)" $ok ("exit " + $r.Code)
+
+    # X14: analyze, the 1A exits with int.MinValue (0x80000000, a real exit code). The analysis treats a negative exit code
+    # as an internal failure, so the result is 70, as for a real -1. Before the fix this value was read as a start failure (75).
+    $x14Bin = New-SabBin "x14" "module_1a"
+    $env:BS_PROXY_MARKER = "Sample.dll"
+    $env:BS_PROXY_MODE = "exit-minint"
+    $r = Invoke-Bounded (Join-Path $x14Bin "bs.exe") @("analyze", $dll8, (Join-Path $xRoot "x14.json")) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 70)
+    Check "X" "X14 analyze: 1A exits int.MinValue (0x80000000, a real exit code): exit 70, as for a real -1 (N-SENT)" $ok ("exit " + $r.Code)
+
+    # X15: .NET Framework route, the 1C exits with int.MinValue + 1 (a real exit code). It is not a timeout, so the
+    # mapping gives 70, as for a real -1. The marker "x15_out" appears only in the arguments of the 1C call.
+    $x15Bin = New-SabBin "x15" "module_1c"
+    $x15Out = Join-Path $xRoot "x15_out"
+    $env:BS_PROXY_MARKER = "x15_out"
+    $env:BS_PROXY_MODE = "exit-minint1"
+    $r = Invoke-Bounded $bs @("protect", $fxSample, "--out", $x15Out, "--bin-dir", $x15Bin, "--confuser", $fakeConf) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 70) -and ($r.Out -match '1C')
+    Check "X" "X15 .NET Framework route: 1C exits int.MinValue+1 (a real exit code): exit 70, as for a real -1 (N-SENT)" $ok ("exit " + $r.Code)
+
     # ---------- Group W: the other-DLL check of a single-file run (N-W1, 2026-12-24) ----------
     # W1: another .dll in the folder is checked only for a WARN (D3). Its 1A call hangs (marker "other_" is in the arguments
     # of that check only), so the check times out. The run itself still succeeds: exit 0, the WARN names the file.
@@ -1155,6 +1196,19 @@ try {
     $w1Warn = [regex]::Unescape('\u65e0\u6cd5\u68c0\u67e5') + '.*Extra\.dll'
     $ok = (-not $r.Killed) -and ($r.Code -eq 0) -and ($r.Out -match $w1Warn) -and (Test-Path -LiteralPath (Join-Path $w1Out "protected\Sample.dll")) -and ($null -ne $h.Fake) -and (Wait-PingGone $h.Fake.Grand 5000)
     Check "W" "W1 the other DLL's 1A check times out: exit 0, WARN names Extra.dll, protected output written, grandchild gone (N-W1)" $ok ("exit " + $r.Code + ", " + [math]::Round($h.Since, 1) + " s after the fake started")
+
+    # W2: the same check, but the other DLL's 1A exits with int.MinValue + 1 (a real exit code). That is not a timeout or a
+    # start failure, so no "cannot check" WARN is written for it. Before the fix this value was read as a timeout.
+    $w2Out = Join-Path $xRoot "w2_out"
+    $w2NoCheck = [regex]::Unescape('\u65e0\u6cd5\u68c0\u67e5')
+    $w2Bin = New-SabBin "w2" "module_1a"   # the sab stand-in, not proxy.exe (see X13)
+    $env:BS_PROXY_MARKER = "other_"
+    $env:BS_PROXY_MODE = "exit-minint1"
+    $r = Invoke-Bounded $bs @("protect", (Join-Path $wIn "Sample.dll"), "--out", $w2Out, "--bin-dir", $w2Bin, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 0) -and ($r.Out -notmatch $w2NoCheck) -and (Test-Path -LiteralPath (Join-Path $w2Out "protected\Sample.dll"))
+    Check "W" "W2 the other DLL's 1A exits int.MinValue+1 (a real exit code): exit 0, no cannot-check WARN (N-SENT)" $ok ("exit " + $r.Code)
 }
 finally {
     Remove-Item Env:BS_TOOL_TIMEOUT_MS -ErrorAction SilentlyContinue

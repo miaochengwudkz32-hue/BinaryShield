@@ -113,11 +113,11 @@ namespace BinaryShield.Module2B
             if (args.Length == 3) arguments += " " + Quote(Path.GetFullPath(args[2]));
 
             string output;
-            int code = RunTool(Path.Combine(binDir, "module_1a.exe"), arguments, binDir, false, out output);
+            long code = RunTool(Path.Combine(binDir, "module_1a.exe"), arguments, binDir, false, out output);
             if (code == ToolTimedOut) throw new Fail(75, "1A 超时。\n" + Tail(output));
             if (code == ToolStartFailed) throw new Fail(75, "1A 无法启动。\n" + Tail(output));
             if (code < 0) throw new Fail(70, output);   // 1A 自己返回负数（不应发生）
-            return code;
+            return (int)code;
         }
 
         // --- protect ---
@@ -183,7 +183,7 @@ namespace BinaryShield.Module2B
             {
                 string routeJson = Path.Combine(tmp, "route.json");
                 string output;
-                int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
+                long c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                     Quote(inputPath) + " " + Quote(routeJson), tmp, true, out output);
                 if (c1a == ToolTimedOut) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
                 if (c1a == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析输入）。\n" + Tail(output));
@@ -229,7 +229,7 @@ namespace BinaryShield.Module2B
                 n++;
                 string json = Path.Combine(tmp, "other_" + n + ".json");
                 string output;
-                int c = RunTool(Path.Combine(binDir, "module_1a.exe"), Quote(f) + " " + Quote(json), tmp, true, out output);
+                long c = RunTool(Path.Combine(binDir, "module_1a.exe"), Quote(f) + " " + Quote(json), tmp, true, out output);
                 if (c == ToolTimedOut || c == ToolStartFailed)
                 {
                     // 这一项没有检查出结果：只写 WARN，不影响保护结果与退出码（N-W1，2026-12-24）。
@@ -253,7 +253,7 @@ namespace BinaryShield.Module2B
 
             // 1C 直接输出到终端（进度可见），本模块只读取它的 report.json。
             string output;
-            int c1c = RunTool(Path.Combine(binDir, "module_1c.exe"),
+            long c1c = RunTool(Path.Combine(binDir, "module_1c.exe"),
                 "protect " + Quote(inputPath) + " --out " + Quote(outPath) + " --confuser " + Quote(confuser),
                 binDir, false, out output);
 
@@ -293,10 +293,10 @@ namespace BinaryShield.Module2B
         // 1C 的退出码直接映射。1C 的 70 有两种来源：1A/1B 失败（仍是我们的问题，70），
         // 或 ConfuserEx2 步骤失败（外部工具，75）。只有 1A、1B 都成功、ConfuserEx2 非 0 时才映射为 75。
         // 超时与无法启动（ToolTimedOut、ToolStartFailed）映射为 75（N-T5、N-T6）；RouteNetFx 单独写出原因。
-        private static int MapNetFxExit(int c, IDictionary rep1c)
+        private static int MapNetFxExit(long c, IDictionary rep1c)
         {
             if (c == ToolTimedOut || c == ToolStartFailed) return 75;
-            if (c == 0 || c == 2 || c == 3 || c == 64 || c == 65 || c == 66 || c == 73) return c;
+            if (c == 0 || c == 2 || c == 3 || c == 64 || c == 65 || c == 66 || c == 73) return (int)c;
             if (c == 70 && rep1c != null)
             {
                 IDictionary steps = AsDict(Get(rep1c, "steps"));
@@ -370,14 +370,14 @@ namespace BinaryShield.Module2B
             catch (IOException ex) { throw new Fail(73, "无法准备工作副本: " + ex.Message); }
             catch (UnauthorizedAccessException ex) { throw new Fail(73, "无法准备工作副本: " + ex.Message); }
 
-            int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
+            long c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(Path.Combine(inDir, targetName)) + " " + Quote(manifest), workDir, true, out output);
             steps["module_1a"] = StepValue(c1a);
             if (c1a == ToolTimedOut) throw new Fail(75, "1A 超时（分析工作副本）。\n" + Tail(output));
             if (c1a == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析工作副本）。\n" + Tail(output));
             if (c1a != 0) throw new Fail(70, "1A 分析工作副本失败（退出码 " + c1a + "）:\n" + Tail(output));
 
-            int c2a = RunTool(Path.Combine(binDir, "module_2a.exe"),
+            long c2a = RunTool(Path.Combine(binDir, "module_2a.exe"),
                 Quote(manifest) + " " + Quote(cfg), workDir, true, out output);
             steps["module_2a"] = StepValue(c2a);
             if (c2a != 0)
@@ -385,11 +385,11 @@ namespace BinaryShield.Module2B
                 if (c2a == ToolTimedOut) throw new Fail(75, "2A 超时。\n" + Tail(output));
                 if (c2a == ToolStartFailed) throw new Fail(75, "2A 无法启动。\n" + Tail(output));
                 // 2A 的输入类错误原样传出；其余视为内部步骤失败。
-                if (c2a == 64 || c2a == 65 || c2a == 66 || c2a == 73) throw new Fail(c2a, "2A 失败:\n" + Tail(output));
+                if (c2a == 64 || c2a == 65 || c2a == 66 || c2a == 73) throw new Fail((int)c2a, "2A 失败:\n" + Tail(output));
                 throw new Fail(70, "2A 失败（退出码 " + c2a + "）:\n" + Tail(output));
             }
 
-            int cOb = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out output);
+            long cOb = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out output);
             steps["obfuscar"] = StepValue(cOb);
             WriteText(obfLog, output);
             if (cOb == ToolTimedOut) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
@@ -417,7 +417,7 @@ namespace BinaryShield.Module2B
             }
 
             // 复核（第 8 节 n1–n6）：再次用 1A 读取保护后的程序。
-            int c1aProt = RunTool(Path.Combine(binDir, "module_1a.exe"),
+            long c1aProt = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(protTarget) + " " + Quote(manifestProt), workDir, true, out output);
             if (c1aProt == ToolTimedOut)
             {
@@ -631,7 +631,7 @@ namespace BinaryShield.Module2B
             {
                 string json = Path.Combine(manIn, name + ".json");
                 string out6;
-                int c6 = RunTool(module1a, Quote(Path.Combine(inDir, name)) + " " + Quote(json), workDir, true, out out6);
+                long c6 = RunTool(module1a, Quote(Path.Combine(inDir, name)) + " " + Quote(json), workDir, true, out out6);
                 if (c6 == ToolTimedOut) throw new Fail(75, "1A 超时（分析工作副本中的 " + name + "）。\n" + Tail(out6));
                 if (c6 == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析工作副本中的 " + name + "）。\n" + Tail(out6));
                 if (c6 != 0) throw new Fail(70, "1A 分析工作副本中的 " + name + " 失败（退出码 " + c6 + "）:\n" + Tail(out6));
@@ -640,7 +640,7 @@ namespace BinaryShield.Module2B
 
             // 第 7 步：2A 在副本上生成 obf.xml（OutPath 为 work\protected）。纳入列表必须与第 2 步相同。
             string out7;
-            int c7 = RunTool(module2a, Quote(inDir) + " " + Quote(cfg) + exArgs, workDir, true, out out7);
+            long c7 = RunTool(module2a, Quote(inDir) + " " + Quote(cfg) + exArgs, workDir, true, out out7);
             steps["module_2a"] = StepValue(c7);
             if (c7 == ToolTimedOut) throw new Fail(75, "2A（工作副本）超时。\n" + Tail(out7));
             if (c7 == ToolStartFailed) throw new Fail(75, "2A（工作副本）无法启动。\n" + Tail(out7));
@@ -651,7 +651,7 @@ namespace BinaryShield.Module2B
             // 第 8 步：Obfuscar（外部工具；超时、非 0 或无法启动 → 75）。
             string obfLog = Path.Combine(workDir, "obfuscar.log");
             string out8;
-            int c8 = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out out8);
+            long c8 = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out out8);
             steps["obfuscar"] = StepValue(c8);
             WriteText(obfLog, out8);
             if (c8 == ToolTimedOut) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
@@ -681,7 +681,7 @@ namespace BinaryShield.Module2B
             {
                 string json = Path.Combine(manOut, name + ".json");
                 string out10;
-                int c10 = RunTool(module1a, Quote(Path.Combine(protDir, name)) + " " + Quote(json), workDir, true, out out10);
+                long c10 = RunTool(module1a, Quote(Path.Combine(protDir, name)) + " " + Quote(json), workDir, true, out out10);
                 if (c10 == ToolTimedOut)
                 {
                     RemoveProtected(protDir);   // N-T4：复核没有完成，不留下未经复核的 out\protected（out\work 保留）
@@ -821,11 +821,11 @@ namespace BinaryShield.Module2B
             try
             {
                 string output;
-                int c = RunTool(module2a, Quote(inputDir) + " " + Quote(Path.Combine(tmp, "obf.xml")) + exArgs, tmp, true, out output);
+                long c = RunTool(module2a, Quote(inputDir) + " " + Quote(Path.Combine(tmp, "obf.xml")) + exArgs, tmp, true, out output);
                 if (c == ToolTimedOut) throw new Fail(75, "2A 超时（列出输入目录）。\n" + Tail(output));
                 if (c == ToolStartFailed) throw new Fail(75, "2A 无法启动（列出输入目录）。\n" + Tail(output));
                 if (c == 65) throw new Fail(65, "没有任何 .NET 8 DLL 可以保护（2A 退出码 65）:\n" + Tail(output));
-                if (c == 64 || c == 66 || c == 73) throw new Fail(c, "2A 失败:\n" + Tail(output));
+                if (c == 64 || c == 66 || c == 73) throw new Fail((int)c, "2A 失败:\n" + Tail(output));
                 if (c == 75)
                 {
                     // 目录模式下 2A 的 75 表示"某个 DLL 的 1A 失败"（16.6，决定 D2），必须映射为 70。
@@ -957,7 +957,7 @@ namespace BinaryShield.Module2B
             string output;
 
             Directory.CreateDirectory(vmDir);   // 10a：空目录，由 bs 创建
-            int c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
+            long c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
                 Quote(protTarget) + " " + Quote(vmPath) + " " + Quote(vmDir), workDir, true, out output);
             steps["module_4a"] = StepValue(c4a);
             WriteText(log4a, output);
@@ -974,7 +974,7 @@ namespace BinaryShield.Module2B
             if (c4a != 0)
             {
                 MoveAsObfuscarOnly(protDir, workDir);
-                throw new Fail(MapVmExit(c4a), "4A 失败（退出码 " + c4a + "），日志: " + log4a + "\n" + Tail(output));
+                throw new Fail(MapVmExit((int)c4a), "4A 失败（退出码 " + c4a + "），日志: " + log4a + "\n" + Tail(output));
             }
 
             // v1：4A 退出码为 0，且报告中选中的方法全部为 rewritten。
@@ -989,7 +989,7 @@ namespace BinaryShield.Module2B
 
             // v2：虚拟化后的程序仍是托管程序集，目标框架仍为 .NET 8。
             string manifestVm = Path.Combine(workDir, "manifest-vm.json");
-            int c1aVm = RunTool(Path.Combine(binDir, "module_1a.exe"),
+            long c1aVm = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(Path.Combine(vmDir, targetName)) + " " + Quote(manifestVm), workDir, true, out output);
             if (c1aVm == ToolTimedOut)
             {
@@ -1098,11 +1098,11 @@ namespace BinaryShield.Module2B
             {
                 string output;
                 string manifest = Path.Combine(tmp, "manifest.json");
-                int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
+                long c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                     Quote(inputPath) + " " + Quote(manifest), tmp, true, out output);
                 if (c1a == ToolTimedOut) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
                 if (c1a == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析输入）。\n" + Tail(output));
-                if (c1a != 0) throw new Fail(c1a == 65 || c1a == 66 ? c1a : 70, "1A 分析输入失败（退出码 " + c1a + "）:\n" + Tail(output));
+                if (c1a != 0) throw new Fail(c1a == 65 || c1a == 66 ? (int)c1a : 70, "1A 分析输入失败（退出码 " + c1a + "）:\n" + Tail(output));
 
                 IDictionary root = ReadJsonDict(manifest);
                 IDictionary inObj = AsDict(Get(root, "input"));
@@ -1149,11 +1149,11 @@ namespace BinaryShield.Module2B
                     WriteText(rulesPath, VmJson(rules));
                     string repDir = Path.Combine(tmp, "rep");
                     Directory.CreateDirectory(repDir);
-                    int c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
+                    long c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
                         Quote(inputPath) + " " + Quote(rulesPath) + " " + Quote(repDir) + " --report-only", tmp, true, out output);
                     if (c4a == ToolTimedOut) throw new Fail(75, "4A 超时（资格检查）。\n" + Tail(output));
                     if (c4a == ToolStartFailed) throw new Fail(75, "4A 无法启动（资格检查）。\n" + Tail(output));
-                    if (c4a != 0) throw new Fail(MapVmExit(c4a), "4A 资格检查失败（退出码 " + c4a + "）:\n" + Tail(output));
+                    if (c4a != 0) throw new Fail(MapVmExit((int)c4a), "4A 资格检查失败（退出码 " + c4a + "）:\n" + Tail(output));
                     IDictionary rep = ReadJsonDict(Path.Combine(repDir, "vm-report.json"));
                     foreach (object ro in AsList(Get(rep, "methods")) ?? new List<object>())
                     {
@@ -1250,11 +1250,11 @@ namespace BinaryShield.Module2B
         }
 
         // 报告中的步骤值：子进程的退出码；超时与无法启动写成文字，不与退出码混淆（N-T6）。
-        private static object StepValue(int c)
+        private static object StepValue(long c)
         {
             if (c == ToolStartFailed) return "start-failed";
             if (c == ToolTimedOut) return "timed-out";
-            return c;
+            return (int)c;
         }
 
         private static void WriteReport(string outPath, string route, Dictionary<string, object> steps, List<object> checks, int exitCode)
@@ -1352,12 +1352,13 @@ namespace BinaryShield.Module2B
 
         // RunTool 的返回值：子进程的退出码，或下面两个特殊值（N-T6，2026-12-24）。
         // 子进程自己返回 -1 或 -2 时，那是普通的退出码，不会与这两个值混淆。
-        private const int ToolStartFailed = int.MinValue;   // 无法启动：路径不存在、不是可执行文件、系统拒绝启动等
-        private const int ToolTimedOut = int.MinValue + 1;  // 超过 ToolTimeoutMs；进程树已结束
+        // 哨兵值不在 int 范围内（子进程退出码是 int；真实的 0x80000000、0x80000001 不会再与哨兵相等，N-SENT，2026-12-24）。
+        private const long ToolStartFailed = long.MinValue;   // 无法启动：路径不存在、不是可执行文件、系统拒绝启动等
+        private const long ToolTimedOut = long.MinValue + 1;  // 超过 ToolTimeoutMs；进程树已结束
 
         // 返回子进程退出码；超时返回 ToolTimedOut；无法启动返回 ToolStartFailed（原因写入 output）。
         // capture = true 时收集子进程输出（写日志用）；false 时输出直接显示在终端。
-        private static int RunTool(string exe, string arguments, string workDir, bool capture, out string output)
+        private static long RunTool(string exe, string arguments, string workDir, bool capture, out string output)
         {
             output = "";
             StringBuilder log = new StringBuilder();
