@@ -389,7 +389,11 @@ namespace BinaryShield.Module2B
             // 复核（第 8 节 n1–n6）：再次用 1A 读取保护后的程序。
             int c1aProt = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(protTarget) + " " + Quote(manifestProt), workDir, true, out output);
-            if (c1aProt == -2) throw new Fail(75, "复核时 1A 超时（保护后的程序）。\n" + Tail(output));
+            if (c1aProt == -2)
+            {
+                RemoveProtected(protDir);   // N-T4：复核没有完成，不留下未经复核的 out\protected（out\work 保留）
+                throw new Fail(75, "复核时 1A 超时（保护后的程序）。\n" + Tail(output));
+            }
             IDictionary inM = ReadJsonDict(manifest);
             IDictionary outM = c1aProt == 0 ? TryReadJsonDict(manifestProt) : null;
 
@@ -638,7 +642,11 @@ namespace BinaryShield.Module2B
                 string json = Path.Combine(manOut, name + ".json");
                 string out10;
                 int c10 = RunTool(module1a, Quote(Path.Combine(protDir, name)) + " " + Quote(json), workDir, true, out out10);
-                if (c10 == -2) throw new Fail(75, "复核时 1A 超时（" + name + "）。\n" + Tail(out10));
+                if (c10 == -2)
+                {
+                    RemoveProtected(protDir);   // N-T4：复核没有完成，不留下未经复核的 out\protected（out\work 保留）
+                    throw new Fail(75, "复核时 1A 超时（" + name + "）。\n" + Tail(out10));
+                }
                 outMan[name] = c10 == 0 ? TryReadJsonDict(json) : null;
             }
             Dictionary<string, string> protSha = HashTree(protDir);
@@ -1415,6 +1423,16 @@ namespace BinaryShield.Module2B
             if (!Directory.Exists(workDir)) return;
             try { Directory.Delete(workDir, true); }
             catch (Exception ex) { Console.Error.WriteLine("WARN: 无法删除中间目录 " + workDir + "（" + ex.Message + "），请手动删除。"); }
+        }
+
+        // N-T4（2026-12-23）：复核超时（退出码 75）时删除 out\protected。复核没有完成，输出不应留在发布位置。
+        // 没有数据丢失：Obfuscar 的输出仍在 out\work\protected\，输入副本在 out\work\in\；out\work 保留供排查。
+        // 调用前 out 已确认为空或不存在（Protect 检查），所以 out\protected 只可能由本次运行创建。
+        private static void RemoveProtected(string protDir)
+        {
+            if (!Directory.Exists(protDir)) return;
+            try { Directory.Delete(protDir, true); }
+            catch (Exception ex) { Console.Error.WriteLine("WARN: 无法删除 " + protDir + "（" + ex.Message + "），请手动删除。"); }
         }
 
         // 工作副本需要的运行时文件：*.dll、*.deps.json、*.runtimeconfig.json（N1）。

@@ -114,7 +114,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 8. 运行 `module_2a.exe out\work\manifest.json out\work\obf.xml`。退出码 64、65、66、73 照传；其他非 0 → 70。
 9. 运行 `dotnet <GlobalTools.dll> out\work\obf.xml`，日志写到 `out\work\obfuscar.log`，超时 10 分钟（测试可用环境变量 `BS_TOOL_TIMEOUT_MS` 缩短，见 17.2）。非 0、超时、或无法启动 `dotnet` → 75。
 10. 把 `out\work\protected\*` 复制到 `out\protected\`。再从原输入目录按 `CopyDependencies` 的规则复制依赖（子目录、原生库、`.config`、`*.deps.json`、`*.runtimeconfig.json`），跳过主程序名，与 1C 相同（N2）。不复制 `*.pdb`（决定 3）。
-11. 在 `out\protected\<name>` 上运行 `module_1a.exe`，输出 `out\work\manifest-protected.json`，用于第 8 节的复核。
+11. 在 `out\protected\<name>` 上运行 `module_1a.exe`，输出 `out\work\manifest-protected.json`，用于第 8 节的复核。超时 → 75，并删除 `out\protected`（决定 N-T4，见 17.2）。
 12. 执行第 8 节的复核，写 `out\bs-report.json`。
 13. 退出码为 0 时删除 `out\work`（2026-12-21 决定 2；`--keep-work` 时保留）。失败或复核 FAIL 时不删除，供排查。
 
@@ -130,7 +130,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 | 66 | 输入不存在；`--bin-dir` 缺少必需文件；`--confuser` 或 `--obfuscar` 文件不存在 | 2B；1C 的 66 原样传出 |
 | 70 | 内部步骤失败（1A、2A 的非工具错误；清单无法读取） | 2B；1C 的 70 且其 `steps` 中 `module_1a`/`module_1b` 失败 |
 | 73 | 无法写入输出 | 2B；1C 的 73 原样传出；2A 的 73 原样传出 |
-| 75 | **外部工具失败**：ConfuserEx2 或 Obfuscar 无法运行、超时、或返回非 0；1A、2A 超时（决定 N-T2，2026-12-23 实现） | 2B；1C 的 70 且 `steps.confuser.exit` 非 0 时映射为 75 |
+| 75 | **外部工具失败**：ConfuserEx2 或 Obfuscar 无法运行、超时、或返回非 0；1A、2A 超时（决定 N-T2，2026-12-23 实现）；复核的 1A 超时，同时删除 `out\protected`（决定 N-T4，2026-12-23 实现） | 2B；1C 的 70 且 `steps.confuser.exit` 非 0 时映射为 75 |
 
 退出码 2 与 75 的区别：2 是路径或版本问题（我们可以判断），75 是工具运行失败（需要查看日志）。超时由 `RunTool` 的返回值 -2 判断，不按退出码判断；目录模式中 2A 的退出码 75 仍按 D2 映射为 70（见第 16 节）。
 
@@ -199,7 +199,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 - **1A 对没有 `TargetFrameworkAttribute` 的程序集，`targetFramework` 回退为运行时版本**（如 `v4.0.30319`）。2B 把它当作不受支持的框架，以 65 拒绝（基准 R17）。VS 构建的 .NET Framework 程序都带该属性，不受影响。`tests/test_files/sample.dll` 由 csc 编译、没有该属性，所以 FX 基准样本改为生成带 `.NETFramework,Version=v4.7` 属性的程序集。
 - **F2、F3 已在本机用真实 ConfuserEx2 1.6.0 验证。** F3 的输入是一个 .NET Framework 程序集，它引用的 DLL 没有放进输入目录，ConfuserEx2 因此报 `Could not resolve assembly`；1C 返回 70，2B 映射为 75。映射规则：先看 1A、1B 是否成功（`NotRun()` 的退出码是 -1），再看 ConfuserEx2 步骤的退出码。
 - **FX 路由的 `checks` 沿用 1C 报告的条目。** 字段为 `id`、`name`、`status`、`detail`，已在 F2 中核对。
-- **超时与进程树结束（`KillTree`）：单文件路线的 1A、2A、Obfuscar 超时有自动化测试（组 T，见 17.2）；目录路线的每个外部调用超时也有自动化测试（组 TD，见 17.2，2026-12-23）。** 没有自动测试的部分：默认 10 分钟（自动化基准只能用 `BS_TOOL_TIMEOUT_MS` 缩短；一次性运行的结果见 17.2）；工具无法启动（-1）的分支；`taskkill` 失败后的 `Kill()` 回退分支；1C 的超时（仍映射为 70，N-T2 不包括 1C，待定）。同目录其它 DLL 的 1A 预检（只用于警告，`WarnOtherManagedDlls`）超时时只被忽略，不影响退出码（待定）。
+- **超时与进程树结束（`KillTree`）：单文件路线的 1A、2A、Obfuscar 超时，以及单文件复核超时，有自动化测试（组 T，见 17.2）；目录路线的每个外部调用超时也有自动化测试（组 TD，见 17.2，2026-12-23）。** 没有自动测试的部分：默认 10 分钟（自动化基准只能用 `BS_TOOL_TIMEOUT_MS` 缩短；一次性运行的结果见 17.2）；工具无法启动（-1）的分支；`taskkill` 失败后的 `Kill()` 回退分支；1C 的超时（仍映射为 70，N-T2 不包括 1C，待定）。同目录其它 DLL 的 1A 预检（只用于警告，`WarnOtherManagedDlls`）超时时只被忽略，不影响退出码（待定）。
 - **`analyze` 不带输出文件时，JSON 直接打印到终端**：2026-12-21 起由基准 R18 覆盖（退出码 0，标准输出为可解析的 JSON，含 .NET Framework 目标）。
 
 ## 13. 确认时的修正（2026-11-20）
@@ -268,7 +268,7 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 7. 在副本上运行 `module_2a.exe out\work\in\ out\work\obf.xml [--exclude …]`，`InPath` 指向副本，`OutPath` 为 `out\work\protected`。它的纳入列表必须与第 2 步相同，否则退出码 70。
 8. 运行 `dotnet <GlobalTools.dll> out\work\obf.xml`，日志写到 `out\work\obfuscar.log`。超时、非 0 或无法启动 `dotnet` → 75。超时暂沿用 10 分钟，完整目录的耗时在基准中测量后再定（见 16.10）。
 9. 只把纳入的、被保护的 DLL 从 `out\work\protected\` 复制到 `out\protected\`。Obfuscar 写出的 `Mapping.txt`（新旧名称对照表）留在 `out\work\protected\`，不进入输出：它能还原原名，发布它等于公开映射。再把输入目录中其余文件按 CopyDependencies 规则复制过去（不含 `*.pdb`，决定 3），已存在的不覆盖。
-10. 复核（16.5）：对 `out\protected` 中每个纳入的 DLL 运行 1A，写入 `out\work\manifests-out\<name>.json`。
+10. 复核（16.5）：对 `out\protected` 中每个纳入的 DLL 运行 1A，写入 `out\work\manifests-out\<name>.json`。复核的 1A 超时 → 75，并删除 `out\protected`（决定 N-T4，见 17.2）。
 11. 写 `out\bs-report.json`（16.7），返回退出码。
 
 ### 16.5 复核（目录模式）
@@ -298,7 +298,7 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 | 66 | 输入不存在；`--bin-dir` 缺文件；`--obfuscar` 文件不存在 |
 | 70 | 2A 退出码 75（有 DLL 的 1A 失败，决定 D2）；第 7 步两遍的纳入列表不一致；其它内部失败 |
 | 73 | 无法写入 `--out` |
-| 75 | Obfuscar 失败、超时或无法启动 |
+| 75 | Obfuscar 失败、超时或无法启动；1A、2A 超时；复核的 1A 超时（此时删除 `out\protected`，决定 N-T4） |
 
 注意：目录模式下，2A 的退出码 75 表示"1A 失败"，不是"外部工具失败"。2B 必须把它映射为 70。否则调用方会误以为 Obfuscar 出错（CLAUDE.md 的已知风险）。
 
@@ -421,9 +421,13 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 - **基准：** `tests\benchmarks\test_module_2b.ps1` 组 T。每次 bs 运行有 60 秒看门狗：未实现时 10 分钟超时不生效，看门狗会结束运行并判 FAIL。
 - **风险。** `taskkill` 只在 Windows 可用，与方案 A 一致。5 秒上限是否足够，要在测试中观察。
 - **状态（2026-12-23）：已实现，组 T 7/7 PASS**（`test_module_2b.ps1`，退出码 0）。T1 耗时 3.5 秒（上限 14 秒），T3、T3b、T4 各 3.4 秒（超时 3 秒加结束进程树），5 秒上限在这次运行中足够。T1、T3、T3b、T4 的孙进程运行结束后都已不存在。**T5 的修正（2026-12-23）：** 原 T5 要求 T3 的输出目录有 `out\work`，但 T3 在路由调用时就超时，代码从不创建它。修正后，T3 只检查没有已发布的 DLL，其余三项（T1、T3b、T4）仍要求 `out\work`。这是对已确认基准的一处修改，理由如上。
-- **组 TD（目录模式，2026-12-23）。** 每个用例挂起目录路线（16.4）的一次外部调用。输入是一个含 .NET 8 样例的目录；超时 3000 ms，看门狗 60 秒。TD1：路由调用（2A）挂起，`--out` 未创建。TD2：路由时 2A 启动的 1A 挂起，进程树结束要到达这个孙进程。TD3：第 6 步（工作副本上的 1A）挂起，代理只在参数含 `manifests-in` 时挂起。TD4：第 7 步（工作副本上的 2A）挂起，代理只在参数含 `\work\` 时挂起。TD5：第 8 步 Obfuscar 挂起。TD6：第 10 步（复核的 1A）挂起，前面的 Obfuscar 是真实的，代理只在参数含 `manifests-out` 时挂起。每个用例检查：退出码 75；耗时不超过 14 秒；超时文字（TD3、TD4、TD6 还检查它指向的步骤）；孙进程已不存在；输出目录的状态。**结果：6/6 PASS**（`test_module_2b.ps1` 的同一次运行，退出码 0：R 19、E 13、F 10、T 7、TD 6；每个 TD 用例 3.1–3.5 秒）。
+- **组 TD（目录模式，2026-12-23）。** 每个用例挂起目录路线（16.4）的一次外部调用。输入是一个含 .NET 8 样例的目录；超时 3000 ms，看门狗 60 秒。TD1：路由调用（2A）挂起，`--out` 未创建。TD2：路由时 2A 启动的 1A 挂起，进程树结束要到达这个孙进程。TD3：第 6 步（工作副本上的 1A）挂起，代理只在参数含 `manifests-in` 时挂起。TD4：第 7 步（工作副本上的 2A）挂起，代理只在参数含 `\work\` 时挂起。TD5：第 8 步 Obfuscar 挂起。TD6：第 10 步（复核的 1A）挂起，前面的 Obfuscar 是真实的，代理只在参数含 `manifests-out` 时挂起；另检查 `out\protected` 已删除、`work\protected\Sample.dll` 保留（N-T4）。每个用例检查：退出码 75；耗时不超过 14 秒；超时文字（TD3、TD4、TD6 还检查它指向的步骤）；孙进程已不存在；输出目录的状态。**结果：6/6 PASS**（`test_module_2b.ps1` 的同一次运行，退出码 0：R 19、E 13、F 10、T 7、TD 6；每个 TD 用例 3.1–3.5 秒）。
 - **测试替身的改动（2026-12-23）。** 代理程序读取环境变量 `BS_PROXY_MARKER`（未设置时为 `manifest`），并把未挂起的调用转给 `<自身名称>_real.exe`，因此同一个代理可以替代 1A 或 2A。组 T 的 T3b 仍用默认值，7/7 PASS。
-- **未覆盖：复核超时后的 `out\protected`。** TD6 挂在第 10 步，此时第 9 步已经把保护后的 DLL 写入 `out\protected`。所以复核超时时退出码为 75，但 `out\protected` 中已有 DLL。16.6 的退出码表没有规定这种情况，基准也不检查它。待定：保留（输出留在原处，与复核 FAIL 的 3 相同）还是删除（与 75 的“未发布”一致）。
+- **测试的输出解码（2026-12-23）。** `test_module_2b.ps1` 的 `Invoke-Bounded` 原来按调用方控制台的代码页读取 bs.exe 的输出。从 PowerShell 工具启动时代码页是 65001，而 bs.exe 写的是系统 OEM 代码页（936，GBK），超时文字无法匹配，TD1–TD6 全部判 FAIL（bs.exe 没有问题）。现在按 936 读取，与 `test_module_2b_selfcontained.ps1` 相同。这是测试代码的修正，没有改 bs.exe。
+- **组 T 的 T7（2026-12-23，N-T4）。** 单文件路线的复核（保护后程序上的 1A）挂起。代理只在参数含 `manifest-protected` 时挂起（`BS_PROXY_MARKER`），前面的 1A 调用原样通过。检查：退出码 75；耗时不超过 14 秒；超时文字指向复核（`复核时`）；孙进程已不存在；`out\protected` 已删除；`out\work\protected\Sample.dll` 保留。
+- **决定（N-T4，2026-12-23）：复核超时（退出码 75）时删除 `out\protected`，保留 `out\work`。** 目录路线的第 9 步，以及单文件路线的第 10 步，已把保护后的程序复制到 `out\protected`。之后的复核 1A 超时说明复核没有完成，输出不应留在发布位置。删除不丢数据：Obfuscar 的输出仍在 `out\work\protected\`，输入副本在 `out\work\in\`。`out\work` 保留供排查。复核 FAIL（退出码 3）的行为不变：输出保留在原处。4A 的复核超时（单文件路线，`--vm`）原本就把输出移到 `out\work\obfuscar-only\`，行为不变。
+- **结果（N-T4，2026-12-23）。** 修复前的红色运行（旧的 bs.exe，解码已修正）：T7 和 TD6 FAIL，都是 `out\protected` 仍然存在；其余检查全部 PASS（T 7/8，TD 5/6）。修复后（重建 `dist\bs.exe`，SHA256 C281F60E…）：`test_module_2b.ps1` 退出码 0，R 19、E 13、F 10、T 8、TD 6，T7 与 TD6 显示 `out\protected` 已删除。`test_module_2b_dir.ps1`（不带 `-RunUi`）：DR 11、DA 18、DX 4、DK 3、DB 4、DS 3、DF 2、DV 13，退出码 4，唯一的 NOT RUN 是 DV 的 UI 运行。`test_module_2b_selfcontained.ps1`：S 5/5。`test_module_2b_vm.ps1`：V 11/11、CV 5/5。UI 部分没有重跑（会移动鼠标，需要用户同意）。
+- **待定（N-T4 之后）：复核的 1A 无法启动（退出码 -1）。** 目录路线的第 10 步和单文件复核中，-1 使复核清单为空，n1 判 FAIL，退出码 3，输出保留。17.2 的“不作为必过项”条目写的是 75。没有改：映射为 75 还是保留 3 需要用户决定，而且基准没有覆盖这个分支。
 - **默认 10 分钟（一次性运行，2026-12-23，不在基准中）。** 没有设置 `BS_TOOL_TIMEOUT_MS`，`--bin-dir` 指向一个 `module_2a.exe` 替身（挂起并带孙进程）的 `dist` 副本，输入为一个目录。结果：退出码 75，耗时 602.5 秒；输出 `超时：module_2a.exe 超过 600000 毫秒，已结束进程树。`，随后 `错误: 2A 超时（列出输入目录）。`；孙进程（ping）已不存在。这证明默认常量（600000 毫秒）在路由调用上生效。这次一次性检查的脚本和日志不在仓库中。
 
 ## 18. 4A 接入 bs.exe（已确认，已实现）

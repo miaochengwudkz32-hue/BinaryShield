@@ -11,11 +11,12 @@
 #   Group T  timeouts and process-tree kill (spec 17.2; N-T1 to N-T3). BS_TOOL_TIMEOUT_MS = 3000 ms for this group.
 #            T1 Obfuscar hangs -> 75 in time, log says timeout; T2 grandchild gone; T3 1A hangs (routing call) -> 75;
 #            T3b 1A hangs (.NET 8 step call) -> 75; T4 2A hangs -> 75; T5 nothing published, out\work kept;
-#            T6 missing --obfuscar still 66. Every bs run in T has a 60 s watchdog (a red run ends quickly).
+#            T6 missing --obfuscar still 66; T7 the single-file review 1A hangs -> 75, out\protected removed (N-T4).
+#            Every bs run in T has a 60 s watchdog (a red run ends quickly).
 #   Group TD directory-mode timeouts (spec 17.2): a hang at each external call of the directory route (16.4).
 #            TD1 routing 2A hangs; TD2 the 1A that the routing 2A starts hangs (tree kill reaches it);
 #            TD3 step 6, 1A on the work copy hangs; TD4 step 7, 2A on the work copy hangs; TD5 Obfuscar hangs (step 8);
-#            TD6 step 10, the review 1A hangs (real Obfuscar). Same 3 s timeout and 60 s watchdog as group T.
+#            TD6 step 10, the review 1A hangs (real Obfuscar): out\protected removed (N-T4). Same 3 s timeout and 60 s watchdog as group T.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File test_module_2b.ps1 -ObfuscarDll <path>\tools\net8.0\any\GlobalTools.dll
@@ -606,6 +607,10 @@ function Invoke-Bounded([string]$exe, [string[]]$argList, [int]$watchdogMs) {
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    # bs.exe writes its Chinese text in the system OEM code page (936 = GBK on this machine), whatever the code page
+    # of the calling console is (from the PowerShell tool it is 65001). Read it as 936, as test_module_2b_selfcontained.ps1 does.
+    $psi.StandardOutputEncoding = [Text.Encoding]::GetEncoding(936)
+    $psi.StandardErrorEncoding = [Text.Encoding]::GetEncoding(936)
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
     [void]$p.Start()
@@ -715,6 +720,21 @@ try {
     $x6 = Invoke-Tool $bs @("protect", $dll8, "--out", $t6Out, "--bin-dir", $dist, "--obfuscar", $missingObf)
     Check "T" "T6 --obfuscar file missing: exit 66, output not created (regression)" (($x6.Code -eq 66) -and (-not (Test-Path -LiteralPath $t6Out))) "exit $($x6.Code)"
 
+    # T7: the single-file route's review (the 1A run on the protected program) hangs after the real Obfuscar and the
+    # copy into out\protected. The proxy hangs only on "manifest-protected"; the earlier 1A calls pass through.
+    # N-T4: the review did not finish, so out\protected is removed. out\work is kept, and the Obfuscar output stays in work\protected.
+    $t7Pid = Join-Path $tRoot "t7.pid"
+    $t7Out = Join-Path $tRoot "t7_out"
+    $t7Rev = [regex]::Unescape('\u590d\u6838\u65f6')   # the review message of this step (same text as $tdRev, defined later)
+    $env:BS_FAKE_PIDFILE = $t7Pid
+    $env:BS_PROXY_MARKER = "manifest-protected"
+    $r7 = Invoke-Bounded $bs @("protect", $dll8, "--out", $t7Out, "--bin-dir", $bin1aStep, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    $h7 = Get-HangResult $r7 $t7Pid
+    $t7Ok = ($null -ne $h7.Fake) -and (-not $r7.Killed) -and ($r7.Code -eq 75) -and ($h7.Since -le $tLimitSec) -and ($r7.Out -match $t7Rev) -and (Wait-PingGone $h7.Fake.Grand 5000) -and (-not (Test-Path -LiteralPath (Join-Path $t7Out "protected"))) -and (Test-Path -LiteralPath (Join-Path $t7Out "work\protected\Sample.dll"))
+    $t7State = $(if (Test-Path -LiteralPath (Join-Path $t7Out "protected")) { "present" } else { "removed" })
+    Check "T" "T7 single-file review 1A hangs: exit 75, within the time limit, grandchild gone, out\protected removed, out\work kept (N-T4)" $t7Ok ("exit " + $r7.Code + ", " + [math]::Round($h7.Since, 1) + " s after the fake started; out\protected " + $t7State)
+
     # ---------- Group TD: timeouts in directory mode (spec 17.2; steps of 16.4) ----------
     # Each case hangs one external call of the directory route. The input is a folder holding the .NET 8 sample.
     $tdIn = Join-Path $tRoot "td_in"
@@ -767,10 +787,12 @@ try {
     Check "TD" "TD5 step 8, Obfuscar hangs: exit 75, within the time limit, timeout text, out\work kept, no protected DLL" $ok (Get-HangText $c)
 
     # TD6: step 10, the review 1A hangs after the real Obfuscar has run. The proxy hangs on "manifests-out".
-    # out\protected is already written at this point (step 9). The benchmark does not check it; spec 17.2 records that.
+    # out\protected was written at step 9. N-T4: the review did not finish, so out\protected is removed;
+    # work\protected keeps the Obfuscar output.
     $c = Invoke-HangCase "td6" $bin1aStep $ObfuscarDll "manifests-out"
-    $ok = (Test-HangTimeout $c $timeoutPat) -and ($c.R.Out -match $tdRev) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work"))
-    Check "TD" "TD6 step 10, review 1A hangs (real Obfuscar): exit 75, timeout text names the review, out\work kept" $ok (Get-HangText $c)
+    $ok = (Test-HangTimeout $c $timeoutPat) -and ($c.R.Out -match $tdRev) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work")) -and (-not (Test-Path -LiteralPath (Join-Path $c.Dir "protected"))) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work\protected\Sample.dll"))
+    $td6State = $(if (Test-Path -LiteralPath (Join-Path $c.Dir "protected")) { "present" } else { "removed" })
+    Check "TD" "TD6 step 10, review 1A hangs (real Obfuscar): exit 75, timeout text names the review, out\protected removed, out\work kept (N-T4)" $ok ((Get-HangText $c) + "; out\protected " + $td6State)
 }
 finally {
     Remove-Item Env:BS_TOOL_TIMEOUT_MS -ErrorAction SilentlyContinue
