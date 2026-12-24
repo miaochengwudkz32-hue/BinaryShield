@@ -1,7 +1,7 @@
 # 依赖与版本登记（dependencies.md）
 
 > 本文件登记项目实际使用的库和版本。README 的"锁定技术栈"若有调整，必须在此记录原因。
-> 最近更新：2026-12-21（核对待办项；dnlib 状态与 3A 符号表状态更新）
+> 最近更新：2026-12-23（登记 WSL 上的 .NET 8 运行时；登记 Windows 的 dotnet SDK 9.0.320）
 
 ## 已确认的技术决策（Module 1A，经人工确认）
 
@@ -17,6 +17,7 @@
 |------|-----------|------|------|------|
 | .NET IL 读/写 | dnlib | v4.5.0（GitHub 最新 release） | NuGet 包 `dnlib.4.5.0.nupkg`（GitHub release 无预编译 dll） | ✅ 已下载。`module_1a/dnlib.dll` 的 SHA256 `97EF5328D1D1703924C48D9CD1D45B7227FE3836E116DCDED623B6A0DBD52C23` 与官方 nupkg 的 `lib/net45/dnlib.dll` 一致（2026-12-21 核对） |
 | C# 编译器 | csc.exe (.NET Framework) | v4.0.30319 | `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`（系统自带） | ✅ 本机已有 |
+| .NET SDK（`deploy.ps1` 的 4A 编译、测试夹具的 `dotnet build`） | dotnet SDK | 9.0.320（默认安装位置；同时装有 .NET 8 运行时 8.0.23、8.0.33） | 系统已安装，2026-12-23 核对。编译目标仍是 net8.0（4A、BsVm.Runtime） | ✅ |
 | 目标运行时 | .NET Framework | 4.7 | 系统自带 | ✅ |
 | 版本控制 | git | 2.55 | 系统自带 | ✅ |
 | GitHub 访问 | gh (GitHub CLI) | 2.98 | 系统自带 | ✅ |
@@ -35,7 +36,7 @@
 
 ## dnlib 获取方式（无 nuget/dotnet 时）
 
-本机没有 nuget / dotnet SDK / msbuild。dnlib 的 NuGet 包本质是 zip，取法：
+（2026-11 的记录，部分已过时：2026-12-23 起本机有 dotnet SDK，见上表。）dnlib 的 NuGet 包本质是 zip，取法：
 - 下载：`https://api.nuget.org/v3-flatcontainer/dnlib/4.5.0/dnlib.4.5.0.nupkg`
 - 解压后取 .NET Framework 目标（`lib/net45/dnlib.dll`，兼容 4.7）
 - 编译时 `csc /reference:dnlib.dll ...` 引用即可
@@ -75,3 +76,14 @@
 | 4A 运行时（随改写副本分发） | BsVm.Runtime | 1.0.0.0（本仓库项目，`src/dotnet/module_4a/runtime`，net8.0 类库） | 本仓库源码，无外部包 | ✅ 已编译，由 `module_4a` 复制到输出目录 |
 
 说明：`module_4a` 与 `BsVm.Runtime` 都只用于 .NET 8 程序集。CLAUDE.md 已于 2026-12-21 收录 4A 与 AsmResolver 6.1.0（锁定依赖表与模块列表）；交付计划表未为 4A 分配版本号。
+
+## WSL（Ubuntu 26.04.1）上的 .NET 8 运行时（2026-12-23 登记）
+
+| 用途 | 库 / 工具 | 版本 | 来源 | 状态 |
+|------|-----------|------|------|------|
+| 测试用运行时（不随交付物分发） | Microsoft.NETCore.App（.NET 8 共享框架） | 8.0.34，安装在 `/usr/share/dotnet` | 2026-12-22 用 sudo 手动安装。安装方法没有记录（2026-12-23 检查：不是 apt 包，没有 `/usr/bin/dotnet`，shell 配置文件里没有相关设置）。 | ✅ 已在用：Linux 框架依赖包的 UI 测试（`test_linux_package.ps1`，P6，2026-12-22）；WSL 上的 `--vm` UI 测试（2026-12-23，设置 `DOTNET_ROOT=/usr/share/dotnet`）；WSL 上的控制台非 UI 检查（2026-12-23） |
+
+说明：
+- 交付包不含 .NET 运行时（Linux 决定 L1：框架依赖，见 `src/dotnet/linux_package/spec.md`）。运行包的人需按 `src/dotnet/linux_package/INSTALL_LINUX.template.txt` 自行安装 .NET 8。
+- 这是本机 WSL 的系统级改动。撤销前需先确认：撤销后，上面的 P6 测试和 WSL 的 `--vm` UI 测试无法运行，直到重新安装。
+- WSL 里只装了运行时，没有 SDK。

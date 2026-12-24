@@ -12,6 +12,10 @@
 #            T1 Obfuscar hangs -> 75 in time, log says timeout; T2 grandchild gone; T3 1A hangs (routing call) -> 75;
 #            T3b 1A hangs (.NET 8 step call) -> 75; T4 2A hangs -> 75; T5 nothing published, out\work kept;
 #            T6 missing --obfuscar still 66. Every bs run in T has a 60 s watchdog (a red run ends quickly).
+#   Group TD directory-mode timeouts (spec 17.2): a hang at each external call of the directory route (16.4).
+#            TD1 routing 2A hangs; TD2 the 1A that the routing 2A starts hangs (tree kill reaches it);
+#            TD3 step 6, 1A on the work copy hangs; TD4 step 7, 2A on the work copy hangs; TD5 Obfuscar hangs (step 8);
+#            TD6 step 10, the review 1A hangs (real Obfuscar). Same 3 s timeout and 60 s watchdog as group T.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File test_module_2b.ps1 -ObfuscarDll <path>\tools\net8.0\any\GlobalTools.dll
@@ -441,6 +445,8 @@ if (Test-Path -LiteralPath $ConfuserCli) {
 #              and the grandchild's PID.
 #   proxy.exe  stands in for module_1a.exe. The routing call runs the real 1A (module_1a_real.exe, same folder).
 #              The second call, the .NET 8 route's 1A step, has "manifest" in its arguments and hangs like hang.exe.
+#              Group TD sets BS_PROXY_MARKER to another text (default "manifest"). The same proxy also stands in for
+#              module_2a.exe; it runs module_2a_real.exe then.
 #   GlobalTools.dll (.NET 8) stands in for Obfuscar. bs runs it as "dotnet GlobalTools.dll <obf.xml>"; it hangs.
 # BS_TOOL_TIMEOUT_MS is 3000 ms for this group only (N-T1). Unset, bs keeps its 10-minute timeout.
 # Every bs run here has a watchdog ($tWatchdogMs): if bs.exe is still alive after that, the benchmark kills its
@@ -480,12 +486,15 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        string marker = Environment.GetEnvironmentVariable("BS_PROXY_MARKER");
+        if (string.IsNullOrEmpty(marker)) marker = "manifest";
         string joined = string.Join(" ", args);
-        if (joined.IndexOf("manifest", StringComparison.OrdinalIgnoreCase) < 0)
+        if (joined.IndexOf(marker, StringComparison.OrdinalIgnoreCase) < 0)
         {
+            string self = Path.GetFileNameWithoutExtension(System.Reflection.Assembly.GetEntryAssembly().Location);
             string line = "";
             foreach (string a in args) { line += "\"" + a + "\" "; }
-            ProcessStartInfo real = new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "module_1a_real.exe"), line.Trim());
+            ProcessStartInfo real = new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, self + "_real.exe"), line.Trim());
             real.UseShellExecute = false;
             using (Process p = Process.Start(real))
             {
@@ -566,6 +575,10 @@ Copy-Item -LiteralPath $hangExe -Destination (Join-Path $bin1a "module_1a.exe") 
 Copy-Item -LiteralPath (Join-Path $dist "module_1a.exe") -Destination (Join-Path $bin1aStep "module_1a_real.exe") -Force
 Copy-Item -LiteralPath $proxyExe -Destination (Join-Path $bin1aStep "module_1a.exe") -Force
 Copy-Item -LiteralPath $hangExe -Destination (Join-Path $bin2a "module_2a.exe") -Force
+$bin2aStep = Join-Path $tRoot "bin_2a_step"   # module_2a.exe = proxy.exe; the real 2A is kept as module_2a_real.exe
+Copy-Item -LiteralPath $dist -Destination $bin2aStep -Recurse
+Copy-Item -LiteralPath (Join-Path $dist "module_2a.exe") -Destination (Join-Path $bin2aStep "module_2a_real.exe") -Force
+Copy-Item -LiteralPath $proxyExe -Destination (Join-Path $bin2aStep "module_2a.exe") -Force
 
 $tTimeoutMs  = 3000
 $tLimitSec   = $tTimeoutMs / 1000 + 11     # timeout + 10 s (KillTree and DrainAsyncOutput, 5 s each) + 1 s start-up
@@ -701,17 +714,75 @@ try {
     $t6Out = Join-Path $tRoot "t6_out"
     $x6 = Invoke-Tool $bs @("protect", $dll8, "--out", $t6Out, "--bin-dir", $dist, "--obfuscar", $missingObf)
     Check "T" "T6 --obfuscar file missing: exit 66, output not created (regression)" (($x6.Code -eq 66) -and (-not (Test-Path -LiteralPath $t6Out))) "exit $($x6.Code)"
+
+    # ---------- Group TD: timeouts in directory mode (spec 17.2; steps of 16.4) ----------
+    # Each case hangs one external call of the directory route. The input is a folder holding the .NET 8 sample.
+    $tdIn = Join-Path $tRoot "td_in"
+    New-Item -ItemType Directory -Force -Path $tdIn | Out-Null
+    Copy-Item -Path (Join-Path $sample8Out "Sample.*") -Destination $tdIn -Force
+    # Chinese message fragments as \u escapes (this file has no BOM; keep the code ASCII-only):
+    # $tdAt2A = "2A" + full-width parentheses around "work copy"; $tdAt1A = "work copy"; $tdRev = "review" (the step-10 message).
+    $tdAt2A = [regex]::Unescape('2A\uff08\u5de5\u4f5c\u526f\u672c\uff09')
+    $tdAt1A = [regex]::Unescape('\u5de5\u4f5c\u526f\u672c')
+    $tdRev  = [regex]::Unescape('\u590d\u6838\u65f6')
+    function Invoke-HangCase([string]$tag, [string]$binDir, [string]$obfDll, [string]$marker) {
+        # bs runs on $tdIn; the fake writes its pid file to $tRoot\<tag>.pid. $marker goes to BS_PROXY_MARKER when set.
+        $pidFile = Join-Path $tRoot ($tag + ".pid")
+        $outD = Join-Path $tRoot ($tag + "_out")
+        $env:BS_FAKE_PIDFILE = $pidFile
+        if ($marker) { $env:BS_PROXY_MARKER = $marker } else { Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue }
+        $r = Invoke-Bounded $bs @("protect", $tdIn, "--out", $outD, "--bin-dir", $binDir, "--obfuscar", $obfDll) $tWatchdogMs
+        Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+        $h = Get-HangResult $r $pidFile
+        return [pscustomobject]@{ R = $r; H = $h; Dir = $outD }
+    }
+    function Test-HangTimeout($c, [string]$pat) {
+        return ($null -ne $c.H.Fake) -and (-not $c.R.Killed) -and ($c.R.Code -eq 75) -and ($c.H.Since -le $tLimitSec) -and ($c.R.Out -match $pat) -and (Wait-PingGone $c.H.Fake.Grand 5000)
+    }
+    function Get-HangText($c) { return ("exit " + $c.R.Code + ", " + [math]::Round($c.H.Since, 1) + " s after the fake started") }
+
+    # TD1: the routing call (2A on the input folder) hangs. Nothing is created under --out (16.4 step 3).
+    $c = Invoke-HangCase "td1" $bin2a $fakeObfDll ""
+    $ok = (Test-HangTimeout $c $timeoutPat) -and (-not (Test-Path -LiteralPath $c.Dir))
+    Check "TD" "TD1 routing 2A hangs: exit 75, within the time limit, timeout text, grandchild gone, --out not created" $ok (Get-HangText $c)
+
+    # TD2: the routing 2A runs, and the 1A that it starts hangs. The tree kill has to reach that grandchild of bs.exe.
+    $c = Invoke-HangCase "td2" $bin1a $fakeObfDll ""
+    $ok = (Test-HangTimeout $c $timeoutPat) -and (-not (Test-Path -LiteralPath $c.Dir))
+    Check "TD" "TD2 1A started by the routing 2A hangs: exit 75, within the time limit, grandchild gone, --out not created" $ok (Get-HangText $c)
+
+    # TD3: step 6, 1A on the work copy hangs. The proxy passes the routing 1A calls through and hangs on "manifests-in".
+    $c = Invoke-HangCase "td3" $bin1aStep $fakeObfDll "manifests-in"
+    $ok = (Test-HangTimeout $c $timeoutPat) -and ($c.R.Out -match $tdAt1A) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work")) -and (-not (Test-Path -LiteralPath (Join-Path $c.Dir "protected\Sample.dll")))
+    Check "TD" "TD3 step 6, 1A on the work copy hangs: exit 75, timeout text names the work copy, out\work kept, no protected DLL" $ok (Get-HangText $c)
+
+    # TD4: step 7, 2A on the work copy hangs. The proxy for module_2a passes the routing call through and hangs on "\work\".
+    $c = Invoke-HangCase "td4" $bin2aStep $fakeObfDll '\work\'
+    $ok = (Test-HangTimeout $c $timeoutPat) -and ($c.R.Out -match $tdAt2A) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work")) -and (-not (Test-Path -LiteralPath (Join-Path $c.Dir "protected\Sample.dll")))
+    Check "TD" "TD4 step 7, 2A on the work copy hangs: exit 75, timeout text names the work copy, out\work kept, no protected DLL" $ok (Get-HangText $c)
+
+    # TD5: step 8, Obfuscar hangs (fake). out\work is kept and no protected DLL is written.
+    $c = Invoke-HangCase "td5" $dist $fakeObfDll ""
+    $ok = (Test-HangTimeout $c $timeoutPat) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work")) -and (-not (Test-Path -LiteralPath (Join-Path $c.Dir "protected\Sample.dll")))
+    Check "TD" "TD5 step 8, Obfuscar hangs: exit 75, within the time limit, timeout text, out\work kept, no protected DLL" $ok (Get-HangText $c)
+
+    # TD6: step 10, the review 1A hangs after the real Obfuscar has run. The proxy hangs on "manifests-out".
+    # out\protected is already written at this point (step 9). The benchmark does not check it; spec 17.2 records that.
+    $c = Invoke-HangCase "td6" $bin1aStep $ObfuscarDll "manifests-out"
+    $ok = (Test-HangTimeout $c $timeoutPat) -and ($c.R.Out -match $tdRev) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work"))
+    Check "TD" "TD6 step 10, review 1A hangs (real Obfuscar): exit 75, timeout text names the review, out\work kept" $ok (Get-HangText $c)
 }
 finally {
     Remove-Item Env:BS_TOOL_TIMEOUT_MS -ErrorAction SilentlyContinue
     Remove-Item Env:BS_FAKE_PIDFILE -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
     foreach ($gp in $tGrand) { if (Test-PingAlive $gp) { Stop-Process -Id $gp -Force -ErrorAction SilentlyContinue } }
 }
 
 # ---------- summary ----------
 Write-Output ""
 Write-Output "---"
-foreach ($g in @("R", "E", "F", "T")) {
+foreach ($g in @("R", "E", "F", "T", "TD")) {
     $items = @($results | Where-Object { $_.Group -eq $g })
     $p = @($items | Where-Object { $_.Pass }).Count
     Write-Output ("group {0}: {1} of {2} PASS" -f $g, $p, $items.Count)
