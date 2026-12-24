@@ -1,7 +1,7 @@
 # Benchmark for Module 2B: bs protect --vm (4A inside bs.exe) and bs vm-candidates.
 # Written before the feature code (STEP 2). Contract: src\dotnet\module_2b\spec.md, section 18 (18.2 to 18.9).
 #
-#   Group V   bs protect --vm, end to end (spec 18.9, V1 to V11):
+#   Group V   bs protect --vm, end to end (spec 18.9, V1 to V12):
 #             V1  no --vm: no vm-report.json, no BsVm.Runtime.dll, no steps.module_4a
 #             V2  --vm file missing: exit 66, output not created
 #             V3  .NET Framework input with --vm: exit 65, output not created
@@ -16,6 +16,10 @@
 #             V9  success report: exitCode 0, steps.module_4a 0, checks v1 and v2 PASS
 #             V10 one valid rule plus one rule that matches no method: exit 65, out\protected moved
 #             V11 two plain runs give the same vm-candidates.json (names are stable)
+#             V12 review 1A cannot start (the step-1A call renames the 1A stand-in): exit 75, review text,
+#                 out\protected not left, Obfuscar output moved to out\work\obfuscar-only (N-T6)
+#             V13 review 1A exits -1, a real exit code (--vm): exit 3, out\protected moved (N-T6)
+#   Group XV  a tool that cannot start (N-T6): XV1 4A (--vm), XV2 vm-candidates 1A, XV3 vm-candidates 4A: exit 75
 #   Group CV  bs vm-candidates (spec 18.8, CV1 to CV4):
 #             CV1 exit 0; vm-candidates.json has schemaVersion "0.1" and a non-empty methods list
 #             CV2 no Avalonia or CompiledAvaloniaXaml type; no '<' or '{' in any candidate name
@@ -123,6 +127,9 @@ function Invoke-Bounded([string]$exe, [string[]]$argList, [int]$watchdogMs) {
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    # bs.exe writes its messages in the OEM code page (936). Decode them the same way, so the Chinese text checks match (V12).
+    $psi.StandardOutputEncoding = [Text.Encoding]::GetEncoding(936)
+    $psi.StandardErrorEncoding = [Text.Encoding]::GetEncoding(936)
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
     [void]$p.Start()
@@ -457,11 +464,134 @@ $v7Ok = $v7Ok -and (Test-Path -LiteralPath (Join-Path $out7 "work\obfuscar-only\
 $v7Ok = $v7Ok -and ($null -ne $repV7) -and ($repV7.exitCode -eq 75) -and $stubGone
 Check "V" "V7 module_4a never returns (BS_TOOL_TIMEOUT_MS=30000): exit 75; out\protected moved; the stand-in is gone" $v7Ok ("exit " + $rV7.Code + ", killed by watchdog " + $rV7.Killed)
 
+# ---------- V12: review 1A cannot start (--vm route; spec 18.9, N-T6) ----------
+# The 1A stand-in renames itself after the step-1A call (its arguments contain "manifest.json"), so the review call
+# (manifest-vm.json) cannot start: a real start failure, exit 75. The stand-in source is the same as in test_module_2b.ps1.
+$sabCs = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        string self = Path.GetFileNameWithoutExtension(System.Reflection.Assembly.GetEntryAssembly().Location);
+        string marker = Environment.GetEnvironmentVariable("BS_PROXY_MARKER") ?? "";
+        bool hit = marker.Length > 0 && string.Join(" ", args).IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0;
+        if (hit && string.Equals(Environment.GetEnvironmentVariable("BS_PROXY_MODE"), "exit-1")) return -1;
+        string line = "";
+        foreach (string a in args) { line += "\"" + a + "\" "; }
+        int code;
+        ProcessStartInfo real = new ProcessStartInfo(Path.Combine(dir, self + "_real.exe"), line.Trim());
+        real.UseShellExecute = false;
+        using (Process p = Process.Start(real))
+        {
+            p.WaitForExit();
+            code = p.ExitCode;
+        }
+        if (hit)
+        {
+            string target = Environment.GetEnvironmentVariable("BS_PROXY_SABOTAGE");
+            if (string.IsNullOrEmpty(target)) target = self + ".exe";
+            string from = Path.Combine(dir, target);
+            string to = from + ".gone";
+            if (File.Exists(to)) File.Delete(to);
+            File.Move(from, to);
+        }
+        return code;
+    }
+}
+
+'@
+$sabSrc = Join-Path $fxTools "sab.cs"
+$sabExe = Join-Path $fxTools "sab.exe"
+[System.IO.File]::WriteAllText($sabSrc, $sabCs, $utf8NoBom)
+$ErrorActionPreference = "Continue"
+$sabBuild = (& $csc /nologo /target:exe ("/out:" + $sabExe) $sabSrc 2>&1 | Out-String)
+$sabCode = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($sabCode -ne 0 -or -not (Test-Path -LiteralPath $sabExe)) {
+    Write-Host "[csc failed] $sabBuild" -ForegroundColor Red
+    exit 2
+}
+# A stand-in tool folder: a copy of $bin whose module_1a.exe is the stand-in; the real 1A is kept as module_1a_real.exe.
+function New-SabBin1A([string]$tag) {
+    $b = Join-Path $work $tag
+    Copy-Item -LiteralPath $bin -Destination $b -Recurse
+    Copy-Item -LiteralPath (Join-Path $b "module_1a.exe") -Destination (Join-Path $b "module_1a_real.exe") -Force
+    Copy-Item -LiteralPath $sabExe -Destination (Join-Path $b "module_1a.exe") -Force
+    return $b
+}
+$binRev = New-SabBin1A "bin_rev1a"
+$out12 = Join-Path $runs "v12_review_1a_start"
+$env:BS_PROXY_MARKER = "manifest.json"
+try {
+    $rV12 = Invoke-Bounded $bs @("protect", $dll8, "--out", $out12, "--bin-dir", $binRev, "--obfuscar", $ObfuscarDll, "--vm", $vmFile) 180000
+}
+finally {
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+}
+$v12Rev = [regex]::Unescape('\u590d\u6838\u65f6 1A \u65e0\u6cd5\u542f\u52a8')   # the review message (prefix): review 1A cannot start
+$v12Ok = (-not $rV12.Killed) -and ($rV12.Code -eq 75) -and ($rV12.Out -match $v12Rev)
+$v12Ok = $v12Ok -and (-not (Test-Path -LiteralPath (Join-Path $out12 "protected")))
+$v12Ok = $v12Ok -and (Test-Path -LiteralPath (Join-Path $out12 "work\obfuscar-only\Sample.dll"))
+Check "V" "V12 review 1A cannot start (--vm): exit 75, review text, out\protected not left, Obfuscar output in work\obfuscar-only" $v12Ok ("exit " + $rV12.Code + ", killed by watchdog " + $rV12.Killed)
+
+# ---------- V13: review 1A exits -1, a real exit code (--vm route; N-T6) ----------
+$binRev13 = New-SabBin1A "bin_rev1a_exit1"
+$out13 = Join-Path $runs "v13_review_1a_exit_minus1"
+$env:BS_PROXY_MARKER = "manifest-vm.json"
+$env:BS_PROXY_MODE = "exit-1"
+try {
+    $rV13 = Invoke-Bounded $bs @("protect", $dll8, "--out", $out13, "--bin-dir", $binRev13, "--obfuscar", $ObfuscarDll, "--vm", $vmFile) 180000
+}
+finally {
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
+}
+$v13Ok = (-not $rV13.Killed) -and ($rV13.Code -eq 3) -and (-not (Test-Path -LiteralPath (Join-Path $out13 "protected"))) -and (Test-Path -LiteralPath (Join-Path $out13 "work\obfuscar-only\Sample.dll"))
+Check "V" "V13 review 1A exits -1 (a real exit code, --vm): exit 3 (review FAIL), out\protected moved to work\obfuscar-only" $v13Ok ("exit " + $rV13.Code + ", killed by watchdog " + $rV13.Killed)
+
+# ---------- XV1 to XV3: a tool that cannot start (--vm route and vm-candidates; N-T6) ----------
+$xvCant = [regex]::Unescape('\u65e0\u6cd5\u542f\u52a8')
+# XV1: the 4A step cannot start: exit 75; out\protected moved to work\obfuscar-only.
+$binXv1 = Join-Path $work "bad_4a"
+Copy-Item -LiteralPath $bin -Destination $binXv1 -Recurse
+Set-Content -LiteralPath (Join-Path $binXv1 "module_4a.exe") -Value "not a program" -Encoding ASCII
+$outXv1 = Join-Path $runs "xv1_4a_start"
+$rXv1 = Invoke-Bounded $bs @("protect", $dll8, "--out", $outXv1, "--bin-dir", $binXv1, "--obfuscar", $ObfuscarDll, "--vm", $vmFile) 60000
+$xv1Ok = (-not $rXv1.Killed) -and ($rXv1.Code -eq 75) -and ($rXv1.Out -match ('4A.*' + $xvCant)) -and (-not (Test-Path -LiteralPath (Join-Path $outXv1 "protected"))) -and (Test-Path -LiteralPath (Join-Path $outXv1 "work\obfuscar-only\Sample.dll"))
+Check "XV" "XV1 4A cannot start (--vm): exit 75, start-failure text, out\protected moved to work\obfuscar-only (N-T6)" $xv1Ok ("exit " + $rXv1.Code + ", killed by watchdog " + $rXv1.Killed)
+
+# XV2: vm-candidates, 1A cannot start: exit 75.
+$binXv2 = Join-Path $work "bad_1a_cand"
+Copy-Item -LiteralPath $bin -Destination $binXv2 -Recurse
+Set-Content -LiteralPath (Join-Path $binXv2 "module_1a.exe") -Value "not a program" -Encoding ASCII
+$rXv2 = Invoke-Bounded $bs @("vm-candidates", $dll8, "--out", (Join-Path $runs "xv2_cand"), "--bin-dir", $binXv2) 60000
+$xv2Ok = (-not $rXv2.Killed) -and ($rXv2.Code -eq 75) -and ($rXv2.Out -match ('1A.*' + $xvCant))
+Check "XV" "XV2 vm-candidates, 1A cannot start: exit 75, start-failure text (N-T6)" $xv2Ok ("exit " + $rXv2.Code)
+
+# XV3: vm-candidates, the 4A check cannot start: the 1A stand-in (marker "manifest.json") renames module_4a.exe after its call.
+$binXv3 = New-SabBin1A "bin_xv3_4a"
+$env:BS_PROXY_MARKER = "manifest.json"
+$env:BS_PROXY_SABOTAGE = "module_4a.exe"
+try {
+    $rXv3 = Invoke-Bounded $bs @("vm-candidates", $dll8, "--out", (Join-Path $runs "xv3_cand"), "--bin-dir", $binXv3) 60000
+}
+finally {
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_SABOTAGE -ErrorAction SilentlyContinue
+}
+$xv3Ok = (-not $rXv3.Killed) -and ($rXv3.Code -eq 75) -and ($rXv3.Out -match ('4A.*' + $xvCant))
+Check "XV" "XV3 vm-candidates, 4A cannot start (the 1A stand-in renamed module_4a.exe): exit 75, start-failure text (N-T6)" $xv3Ok ("exit " + $rXv3.Code)
+
 # ---------- summary ----------
 Write-Output ""
 Write-Output "---"
 Write-Output ("work folder: " + $work)
-foreach ($g in @("V", "CV")) {
+foreach ($g in @("V", "CV", "XV")) {
     $items = @($results | Where-Object { $_.Group -eq $g })
     $p = @($items | Where-Object { $_.Pass }).Count
     Write-Output ("group {0}: {1} of {2} PASS" -f $g, $p, $items.Count)

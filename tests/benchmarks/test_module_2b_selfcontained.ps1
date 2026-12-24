@@ -10,7 +10,8 @@
 #     S3     the input folder is unchanged: SHA256 of every file, before and after S1
 #     S4     regression: a framework-dependent publish of the same app still passes the folder route (exit 0)
 #
-#   Not covered (no decision yet, spec 17.1): a single .dll taken from a self-contained folder.
+#     S5-S8  one DLL from a self-contained folder is refused (N-S2); a corrupt *.runtimeconfig.json is refused (N-S3)
+#            (folder and single DLL); one DLL from the framework-dependent publish still passes (regression).
 #   Every bs run has a watchdog (-WatchdogSec). Before the feature exists, S1 pushes the whole runtime
 #   through 1A, 2A and Obfuscar, so the watchdog is what lets a red run finish.
 #
@@ -195,6 +196,44 @@ $wd4 = ""
 if ($r4.Killed) { $wd4 = " (watchdog: bs.exe still running after $WatchdogSec s)" }
 $s4Ok = (-not $r4.Killed) -and ($r4.Code -eq 0) -and (Test-Path -LiteralPath (Join-Path $s4Out "protected\ListDemo.dll"))
 Check "S" "S4 regression: framework-dependent publish of the same app: exit 0, protected\ListDemo.dll written" $s4Ok ("exit " + $r4.Code + $wd4)
+
+# ---------- S5 to S8: one DLL, and a corrupt runtimeconfig.json (N-S2, N-S3; 2026-12-24) ----------
+# S5: one DLL taken from the self-contained folder is refused like the folder (N-S2). --out is not created.
+$s5Out = Join-Path $work "s5_out"
+$r5 = Invoke-Bounded $bs @("protect", (Join-Path $scOut "ListDemo.dll"), "--out", $s5Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll) ($WatchdogSec * 1000)
+$wd5 = ""
+if ($r5.Killed) { $wd5 = " (watchdog: bs.exe still running after $WatchdogSec s)" }
+$s5Ok = (-not $r5.Killed) -and ($r5.Code -eq 65) -and ($r5.Out -match $reSelf) -and ($r5.Out -match $reFd) -and (-not (Test-Path -LiteralPath $s5Out))
+Check "S" "S5 one DLL from a self-contained folder: exit 65, message names self-contained and framework-dependent publish, --out not created (N-S2)" $s5Ok ("exit " + $r5.Code + $wd5)
+
+# A copy of the framework-dependent publish whose ListDemo.runtimeconfig.json is not valid JSON (S6, S7).
+$corrupt = Join-Path $work "corrupt_rc"
+Copy-Item -LiteralPath $fdOut -Destination $corrupt -Recurse
+Set-Content -LiteralPath (Join-Path $corrupt "ListDemo.runtimeconfig.json") -Value "{ this is not json" -Encoding ASCII
+
+# S6: directory input with the corrupt runtimeconfig.json: exit 65, the message names the file, --out not created (N-S3).
+$s6Out = Join-Path $work "s6_out"
+$r6 = Invoke-Bounded $bs @("protect", $corrupt, "--out", $s6Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll) ($WatchdogSec * 1000)
+$wd6 = ""
+if ($r6.Killed) { $wd6 = " (watchdog: bs.exe still running after $WatchdogSec s)" }
+$s6Ok = (-not $r6.Killed) -and ($r6.Code -eq 65) -and ($r6.Out -match "ListDemo\.runtimeconfig\.json") -and (-not (Test-Path -LiteralPath $s6Out))
+Check "S" "S6 directory with a corrupt runtimeconfig.json: exit 65, the message names the file, --out not created (N-S3)" $s6Ok ("exit " + $r6.Code + $wd6)
+
+# S7: one DLL with the corrupt runtimeconfig.json beside it: exit 65, the message names the file, --out not created (N-S3).
+$s7Out = Join-Path $work "s7_out"
+$r7 = Invoke-Bounded $bs @("protect", (Join-Path $corrupt "ListDemo.dll"), "--out", $s7Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll) ($WatchdogSec * 1000)
+$wd7 = ""
+if ($r7.Killed) { $wd7 = " (watchdog: bs.exe still running after $WatchdogSec s)" }
+$s7Ok = (-not $r7.Killed) -and ($r7.Code -eq 65) -and ($r7.Out -match "ListDemo\.runtimeconfig\.json") -and (-not (Test-Path -LiteralPath $s7Out))
+Check "S" "S7 one DLL with a corrupt runtimeconfig.json beside it: exit 65, the message names the file, --out not created (N-S3)" $s7Ok ("exit " + $r7.Code + $wd7)
+
+# S8: regression: one DLL from the framework-dependent publish still passes the single-file route (exit 0).
+$s8Out = Join-Path $work "s8_out"
+$r8 = Invoke-Bounded $bs @("protect", (Join-Path $fdOut "ListDemo.dll"), "--out", $s8Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll) ($WatchdogSec * 1000)
+$wd8 = ""
+if ($r8.Killed) { $wd8 = " (watchdog: bs.exe still running after $WatchdogSec s)" }
+$s8Ok = (-not $r8.Killed) -and ($r8.Code -eq 0) -and (Test-Path -LiteralPath (Join-Path $s8Out "protected\ListDemo.dll"))
+Check "S" "S8 regression: one DLL from the framework-dependent publish: exit 0, protected\ListDemo.dll written" $s8Ok ("exit " + $r8.Code + $wd8)
 
 # ---------- summary ----------
 Write-Output ""

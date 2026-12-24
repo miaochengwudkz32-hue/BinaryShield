@@ -331,7 +331,7 @@ bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\run2" --obfuscar "C:\t
 - `--vm` 的每条规则都必须至少匹配一个方法。有一条匹配不到 → 退出码 65，并列出该规则。
 - `--vm` 只用于单文件的 .NET 8 程序。目录输入加 `--vm` → 64；.NET Framework 程序加 `--vm` → 65。
 - 4A 失败或复核 FAIL 时，未虚拟化的保护输出移到 `run2\work\obfuscar-only\`，`run2\protected\` 中不留未虚拟化的程序。成功时 `run2\vm-report.json` 是 4A 的报告。
-- `vm-candidates` 的退出码：0 成功（没有可用方法时打印 WARN）；64 用法错误，或输出目录已存在且非空；65 不是 .NET 8 程序，或 4A 拒绝；66 输入或工具缺失；70 内部错误；73 无法写入；75 超时。
+- `vm-candidates` 的退出码：0 成功（没有可用方法时打印 WARN）；64 用法错误，或输出目录已存在且非空；65 不是 .NET 8 程序，或 4A 拒绝；66 输入或工具缺失；70 内部错误；73 无法写入；75 超时或无法启动。
 
 **输出**
 
@@ -349,11 +349,13 @@ bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\run2" --obfuscar "C:\t
 | 2 | ConfuserEx2 版本不符（1C 透传） |
 | 3 | 复核有 FAIL。保护已生成，产物保留供排查 |
 | 64 | 用法错误，输出目录非空或与输入重叠，缺少所需参数，或目录输入使用了 `--vm` |
-| 65 | 非托管，框架不受支持，或 `--vm` 的规则被 4A 拒绝 |
+| 65 | 非托管，框架不受支持，或 `--vm` 的规则被 4A 拒绝；输入是自包含发布（目录，或位于自包含目录中的单个 DLL），或顶层 `*.runtimeconfig.json` 无法读取（2026-12-24） |
 | 66 | 文件缺失（包括 `--vm` 指定的 vm.json，或 4A 的运行文件） |
 | 70 | 内部步骤失败（包括 1A 无法分析输入，例如文件损坏） |
 | 73 | 无法写入 |
-| 75 | 外部工具失败（ConfuserEx2、Obfuscar 或 4A 无法运行、超时，或返回非 0） |
+| 75 | 外部工具失败（ConfuserEx2、Obfuscar 或 4A 返回非 0）；任何工具（1A、2A、1C、4A、Obfuscar）超时或无法启动（2026-12-24 起，无法启动与超时都是 75）；复核的 1A 超时或无法启动 |
+
+**自包含发布不受支持**（2026-12-23 起，N-S1；2026-12-24 起单个 DLL 也适用，N-S2）：输入目录的顶层 `*.runtimeconfig.json` 含 `includedFrameworks`，或单个 DLL 位于这样的目录中时，退出码 65，不写输出。请改用框架依赖发布（`dotnet publish`，不加 `--self-contained`）。
 
 **已验证**（2026-12-21，测试程序）：`analyze` 返回 0；无参数、缺 `--out`、.NET 8 缺 `--obfuscar` 都返回 64；对一个 .NET 8 测试程序执行 `protect` 返回 0，并生成 `protected\` 与 `bs-report.json`，`work\` 按默认删除。.NET Framework 路线由 2B 基准 F2 覆盖。2026-12-21 的基准全部通过：单文件 R/E/F 共 42 项，目录模式共 58 项（DV 的 UI 运行未执行）。
 

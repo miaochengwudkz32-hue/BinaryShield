@@ -13,8 +13,10 @@
 // 目录输入（spec 16）只走 .NET 8 路由：2A 目录模式决定纳入与跳过，2B 编排 Obfuscar 并复核。
 // 退出码: 0 成功 | 2 ConfuserEx2 版本不符（1C 透传）| 3 复核有 FAIL
 //         | 64 用法错误 / 输出目录非空或与输入重叠 / 缺少路由所需参数
-//         | 65 非托管、框架不受支持，或目录输入是自包含发布 | 66 文件缺失 | 70 内部步骤失败 | 73 无法写入
-//         | 75 外部工具失败（Obfuscar 非 0 或超时；1A、2A 超时；ConfuserEx2 步骤失败）
+//         | 65 非托管、框架不受支持，或输入是自包含发布（目录，或位于自包含目录中的单个 DLL），或 *.runtimeconfig.json 无法读取
+//         | 66 文件缺失 | 70 内部步骤失败 | 73 无法写入
+//         | 75 外部工具失败：ConfuserEx2 或 Obfuscar 非 0；任何子工具（1A、2A、1C、4A、Obfuscar）超时或无法启动（N-T6）；
+//           复核的 1A 超时或无法启动；ConfuserEx2 步骤失败
 //
 // 兼容性: 用 .NET Framework 自带 csc（C# 5）编译，不用字符串插值、?. 等新语法。
 
@@ -112,8 +114,9 @@ namespace BinaryShield.Module2B
 
             string output;
             int code = RunTool(Path.Combine(binDir, "module_1a.exe"), arguments, binDir, false, out output);
-            if (code == -2) throw new Fail(75, "1A 超时。\n" + Tail(output));
-            if (code < 0) throw new Fail(70, output);
+            if (code == ToolTimedOut) throw new Fail(75, "1A 超时。\n" + Tail(output));
+            if (code == ToolStartFailed) throw new Fail(75, "1A 无法启动。\n" + Tail(output));
+            if (code < 0) throw new Fail(70, output);   // 1A 自己返回负数（不应发生）
             return code;
         }
 
@@ -168,6 +171,11 @@ namespace BinaryShield.Module2B
             CheckFiles(binDir, RequiredTools);
             if (vmPath != null) CheckFiles(binDir, VmRequiredTools);   // 4A 的运行文件（18.2）
 
+            // 自包含发布不受支持（N-S1）。单个 DLL 位于自包含目录中时同样拒绝（N-S2，2026-12-24）。
+            string scMarkerSingle = FindSelfContainedMarker(inputDir);
+            if (scMarkerSingle != null)
+                throw new Fail(65, "输入所在目录是自包含发布（" + scMarkerSingle + " 含 includedFrameworks），不受支持。请改用框架依赖发布（dotnet publish，不加 --self-contained）后再保护。");
+
             // 路由分析只读输入，结果写到临时目录，不写 --out（1C 要求输出目录为空）。
             string tmp = Path.Combine(Path.GetTempPath(), "bs_" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(tmp);
@@ -177,7 +185,8 @@ namespace BinaryShield.Module2B
                 string output;
                 int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                     Quote(inputPath) + " " + Quote(routeJson), tmp, true, out output);
-                if (c1a == -2) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
+                if (c1a == ToolTimedOut) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
+                if (c1a == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析输入）。\n" + Tail(output));
                 if (c1a != 0) throw new Fail(70, "1A 分析输入失败（退出码 " + c1a + "）:\n" + Tail(output));
 
                 IDictionary root = ReadJsonDict(routeJson);
@@ -221,6 +230,12 @@ namespace BinaryShield.Module2B
                 string json = Path.Combine(tmp, "other_" + n + ".json");
                 string output;
                 int c = RunTool(Path.Combine(binDir, "module_1a.exe"), Quote(f) + " " + Quote(json), tmp, true, out output);
+                if (c == ToolTimedOut || c == ToolStartFailed)
+                {
+                    // 这一项没有检查出结果：只写 WARN，不影响保护结果与退出码（N-W1，2026-12-24）。
+                    Console.Error.WriteLine("WARN: 无法检查 " + name + "（1A " + (c == ToolTimedOut ? "超时" : "无法启动") + "），不知道它是否为托管程序。");
+                    continue;
+                }
                 IDictionary d = c == 0 ? TryReadJsonDict(json) : null;
                 if (IsTrue(Get(AsDict(Get(d, "input")), "isManaged"))) managed.Add(name);
             }
@@ -249,7 +264,7 @@ namespace BinaryShield.Module2B
             if (Directory.Exists(outPath))
             {
                 Dictionary<string, object> steps = new Dictionary<string, object>(StringComparer.Ordinal);
-                steps["module_1c"] = c1c;
+                steps["module_1c"] = StepValue(c1c);
                 List<object> checks = new List<object>();
                 if (rep1c != null)
                 {
@@ -261,14 +276,26 @@ namespace BinaryShield.Module2B
 
             if (code == 0) { RemoveWork(outPath, keepWork); return 0; }   // 决定 2：成功后删除 out\work
             if (code == 3) throw new Fail(3, "复核有 FAIL，详见 " + Path.Combine(outPath, "bs-report.json"));
+            if (c1c == ToolTimedOut)
+            {
+                RemoveProtected(Path.Combine(outPath, "protected"));   // 1C 没有完成：不留下未经验证的输出（N-T4 规则）
+                throw new Fail(75, "1C 超时（超过 " + ToolTimeoutMs + " 毫秒），已结束进程树。");
+            }
+            if (c1c == ToolStartFailed)
+            {
+                RemoveProtected(Path.Combine(outPath, "protected"));
+                throw new Fail(75, "1C 无法启动。\n" + Tail(output));
+            }
             if (code == 75) throw new Fail(75, "ConfuserEx2 步骤失败，详见 " + rep1cPath);
             throw new Fail(code, "1C 返回退出码 " + c1c + "（上面是 1C 的输出）。");
         }
 
         // 1C 的退出码直接映射。1C 的 70 有两种来源：1A/1B 失败（仍是我们的问题，70），
         // 或 ConfuserEx2 步骤失败（外部工具，75）。只有 1A、1B 都成功、ConfuserEx2 非 0 时才映射为 75。
+        // 超时与无法启动（ToolTimedOut、ToolStartFailed）映射为 75（N-T5、N-T6）；RouteNetFx 单独写出原因。
         private static int MapNetFxExit(int c, IDictionary rep1c)
         {
+            if (c == ToolTimedOut || c == ToolStartFailed) return 75;
             if (c == 0 || c == 2 || c == 3 || c == 64 || c == 65 || c == 66 || c == 73) return c;
             if (c == 70 && rep1c != null)
             {
@@ -345,25 +372,28 @@ namespace BinaryShield.Module2B
 
             int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(Path.Combine(inDir, targetName)) + " " + Quote(manifest), workDir, true, out output);
-            steps["module_1a"] = c1a;
-            if (c1a == -2) throw new Fail(75, "1A 超时（分析工作副本）。\n" + Tail(output));
+            steps["module_1a"] = StepValue(c1a);
+            if (c1a == ToolTimedOut) throw new Fail(75, "1A 超时（分析工作副本）。\n" + Tail(output));
+            if (c1a == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析工作副本）。\n" + Tail(output));
             if (c1a != 0) throw new Fail(70, "1A 分析工作副本失败（退出码 " + c1a + "）:\n" + Tail(output));
 
             int c2a = RunTool(Path.Combine(binDir, "module_2a.exe"),
                 Quote(manifest) + " " + Quote(cfg), workDir, true, out output);
-            steps["module_2a"] = c2a;
+            steps["module_2a"] = StepValue(c2a);
             if (c2a != 0)
             {
-                if (c2a == -2) throw new Fail(75, "2A 超时。\n" + Tail(output));
+                if (c2a == ToolTimedOut) throw new Fail(75, "2A 超时。\n" + Tail(output));
+                if (c2a == ToolStartFailed) throw new Fail(75, "2A 无法启动。\n" + Tail(output));
                 // 2A 的输入类错误原样传出；其余视为内部步骤失败。
                 if (c2a == 64 || c2a == 65 || c2a == 66 || c2a == 73) throw new Fail(c2a, "2A 失败:\n" + Tail(output));
                 throw new Fail(70, "2A 失败（退出码 " + c2a + "）:\n" + Tail(output));
             }
 
             int cOb = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out output);
-            steps["obfuscar"] = cOb;
+            steps["obfuscar"] = StepValue(cOb);
             WriteText(obfLog, output);
-            if (cOb == -2) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
+            if (cOb == ToolTimedOut) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
+            if (cOb == ToolStartFailed) throw new Fail(75, "Obfuscar 无法启动（运行 dotnet 失败），日志: " + obfLog);
             if (cOb != 0) throw new Fail(75, "Obfuscar 失败（退出码 " + cOb + "），日志: " + obfLog);
             if (!File.Exists(Path.Combine(workProt, targetName)))
                 throw new Fail(75, "Obfuscar 返回 0，但没有生成 protected\\" + targetName);
@@ -389,10 +419,15 @@ namespace BinaryShield.Module2B
             // 复核（第 8 节 n1–n6）：再次用 1A 读取保护后的程序。
             int c1aProt = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(protTarget) + " " + Quote(manifestProt), workDir, true, out output);
-            if (c1aProt == -2)
+            if (c1aProt == ToolTimedOut)
             {
                 RemoveProtected(protDir);   // N-T4：复核没有完成，不留下未经复核的 out\protected（out\work 保留）
                 throw new Fail(75, "复核时 1A 超时（保护后的程序）。\n" + Tail(output));
+            }
+            if (c1aProt == ToolStartFailed)
+            {
+                RemoveProtected(protDir);   // 复核的 1A 无法启动：处理同超时（N-T4 规则，N-T5、N-T6）
+                throw new Fail(75, "复核时 1A 无法启动（保护后的程序）。\n" + Tail(output));
             }
             IDictionary inM = ReadJsonDict(manifest);
             IDictionary outM = c1aProt == 0 ? TryReadJsonDict(manifestProt) : null;
@@ -528,13 +563,15 @@ namespace BinaryShield.Module2B
         }
 
         // 自包含发布的 runtimeconfig.json 在 runtimeOptions 中含 includedFrameworks（框架依赖发布含 frameworks）。
-        // 返回第一个含该键的文件名；没有则返回 null。
+        // 返回第一个含该键的文件名；没有则返回 null。无法读取或解析的 *.runtimeconfig.json 以 65 拒绝（N-S3，2026-12-24）：
+        // 不能判断它是不是自包含发布，所以不继续。
         private static string FindSelfContainedMarker(string dir)
         {
             foreach (string f in Directory.GetFiles(dir, "*.runtimeconfig.json"))
             {
                 IDictionary root = TryReadJsonDict(f);
-                IDictionary opts = root == null ? null : AsDict(Get(root, "runtimeOptions"));
+                if (root == null) throw new Fail(65, "无法读取或解析 " + Path.GetFileName(f) + "（须为有效的 JSON 对象），无法判断输入是否为自包含发布，拒绝。");
+                IDictionary opts = AsDict(Get(root, "runtimeOptions"));
                 if (opts != null && opts.Contains("includedFrameworks")) return Path.GetFileName(f);
             }
             return null;
@@ -595,7 +632,8 @@ namespace BinaryShield.Module2B
                 string json = Path.Combine(manIn, name + ".json");
                 string out6;
                 int c6 = RunTool(module1a, Quote(Path.Combine(inDir, name)) + " " + Quote(json), workDir, true, out out6);
-                if (c6 == -2) throw new Fail(75, "1A 超时（分析工作副本中的 " + name + "）。\n" + Tail(out6));
+                if (c6 == ToolTimedOut) throw new Fail(75, "1A 超时（分析工作副本中的 " + name + "）。\n" + Tail(out6));
+                if (c6 == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析工作副本中的 " + name + "）。\n" + Tail(out6));
                 if (c6 != 0) throw new Fail(70, "1A 分析工作副本中的 " + name + " 失败（退出码 " + c6 + "）:\n" + Tail(out6));
                 inMan[name] = ReadJsonDict(json);
             }
@@ -603,8 +641,9 @@ namespace BinaryShield.Module2B
             // 第 7 步：2A 在副本上生成 obf.xml（OutPath 为 work\protected）。纳入列表必须与第 2 步相同。
             string out7;
             int c7 = RunTool(module2a, Quote(inDir) + " " + Quote(cfg) + exArgs, workDir, true, out out7);
-            steps["module_2a"] = c7;
-            if (c7 == -2) throw new Fail(75, "2A（工作副本）超时。\n" + Tail(out7));
+            steps["module_2a"] = StepValue(c7);
+            if (c7 == ToolTimedOut) throw new Fail(75, "2A（工作副本）超时。\n" + Tail(out7));
+            if (c7 == ToolStartFailed) throw new Fail(75, "2A（工作副本）无法启动。\n" + Tail(out7));
             if (c7 != 0) throw new Fail(70, "2A（工作副本）失败（退出码 " + c7 + "）:\n" + Tail(out7));
             if (!SameNames(lst.Included, ParseDirListing(out7).Included))
                 throw new Fail(70, "第 2 步与第 7 步的纳入列表不一致，拒绝继续。");
@@ -613,9 +652,10 @@ namespace BinaryShield.Module2B
             string obfLog = Path.Combine(workDir, "obfuscar.log");
             string out8;
             int c8 = RunTool("dotnet", Quote(obf) + " " + Quote(cfg), workDir, true, out out8);
-            steps["obfuscar"] = c8;
+            steps["obfuscar"] = StepValue(c8);
             WriteText(obfLog, out8);
-            if (c8 == -2) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
+            if (c8 == ToolTimedOut) throw new Fail(75, "Obfuscar 超时，日志: " + obfLog);
+            if (c8 == ToolStartFailed) throw new Fail(75, "Obfuscar 无法启动（运行 dotnet 失败），日志: " + obfLog);
             if (c8 != 0) throw new Fail(75, "Obfuscar 失败（退出码 " + c8 + "），日志: " + obfLog);
             foreach (string name in lst.Included)
             {
@@ -642,10 +682,15 @@ namespace BinaryShield.Module2B
                 string json = Path.Combine(manOut, name + ".json");
                 string out10;
                 int c10 = RunTool(module1a, Quote(Path.Combine(protDir, name)) + " " + Quote(json), workDir, true, out out10);
-                if (c10 == -2)
+                if (c10 == ToolTimedOut)
                 {
                     RemoveProtected(protDir);   // N-T4：复核没有完成，不留下未经复核的 out\protected（out\work 保留）
                     throw new Fail(75, "复核时 1A 超时（" + name + "）。\n" + Tail(out10));
+                }
+                if (c10 == ToolStartFailed)
+                {
+                    RemoveProtected(protDir);   // 复核的 1A 无法启动：处理同超时（N-T4 规则，N-T5、N-T6）
+                    throw new Fail(75, "复核时 1A 无法启动（" + name + "）。\n" + Tail(out10));
                 }
                 outMan[name] = c10 == 0 ? TryReadJsonDict(json) : null;
             }
@@ -777,7 +822,8 @@ namespace BinaryShield.Module2B
             {
                 string output;
                 int c = RunTool(module2a, Quote(inputDir) + " " + Quote(Path.Combine(tmp, "obf.xml")) + exArgs, tmp, true, out output);
-                if (c == -2) throw new Fail(75, "2A 超时（列出输入目录）。\n" + Tail(output));
+                if (c == ToolTimedOut) throw new Fail(75, "2A 超时（列出输入目录）。\n" + Tail(output));
+                if (c == ToolStartFailed) throw new Fail(75, "2A 无法启动（列出输入目录）。\n" + Tail(output));
                 if (c == 65) throw new Fail(65, "没有任何 .NET 8 DLL 可以保护（2A 退出码 65）:\n" + Tail(output));
                 if (c == 64 || c == 66 || c == 73) throw new Fail(c, "2A 失败:\n" + Tail(output));
                 if (c == 75)
@@ -913,12 +959,17 @@ namespace BinaryShield.Module2B
             Directory.CreateDirectory(vmDir);   // 10a：空目录，由 bs 创建
             int c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
                 Quote(protTarget) + " " + Quote(vmPath) + " " + Quote(vmDir), workDir, true, out output);
-            steps["module_4a"] = c4a;
+            steps["module_4a"] = StepValue(c4a);
             WriteText(log4a, output);
-            if (c4a == -2)
+            if (c4a == ToolTimedOut)
             {
                 MoveAsObfuscarOnly(protDir, workDir);
                 throw new Fail(75, "4A 超时（虚拟化）。日志: " + log4a);
+            }
+            if (c4a == ToolStartFailed)
+            {
+                MoveAsObfuscarOnly(protDir, workDir);
+                throw new Fail(75, "4A 无法启动（虚拟化）。日志: " + log4a + "\n" + Tail(output));
             }
             if (c4a != 0)
             {
@@ -940,10 +991,15 @@ namespace BinaryShield.Module2B
             string manifestVm = Path.Combine(workDir, "manifest-vm.json");
             int c1aVm = RunTool(Path.Combine(binDir, "module_1a.exe"),
                 Quote(Path.Combine(vmDir, targetName)) + " " + Quote(manifestVm), workDir, true, out output);
-            if (c1aVm == -2)
+            if (c1aVm == ToolTimedOut)
             {
                 MoveAsObfuscarOnly(protDir, workDir);
                 throw new Fail(75, "复核时 1A 超时（虚拟化后的程序）。");
+            }
+            if (c1aVm == ToolStartFailed)
+            {
+                MoveAsObfuscarOnly(protDir, workDir);   // 复核的 1A 无法启动：处理同超时（N-T5、N-T6）
+                throw new Fail(75, "复核时 1A 无法启动（虚拟化后的程序）。\n" + Tail(output));
             }
             IDictionary mVm = c1aVm == 0 ? TryReadJsonDict(manifestVm) : null;
             IDictionary inVm = mVm == null ? null : AsDict(Get(mVm, "input"));
@@ -987,7 +1043,7 @@ namespace BinaryShield.Module2B
                 case 65: return 65;
                 case 66: return 66;
                 case 73: return 73;
-                default: return 70;   // 64（bs 传错了参数）、70（4A 内部错误）、-1（无法启动）
+                default: return 70;   // 64（bs 传错了参数）、70（4A 内部错误）。超时与无法启动在调用处处理（75）
             }
         }
 
@@ -1044,7 +1100,8 @@ namespace BinaryShield.Module2B
                 string manifest = Path.Combine(tmp, "manifest.json");
                 int c1a = RunTool(Path.Combine(binDir, "module_1a.exe"),
                     Quote(inputPath) + " " + Quote(manifest), tmp, true, out output);
-                if (c1a == -2) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
+                if (c1a == ToolTimedOut) throw new Fail(75, "1A 超时（分析输入）。\n" + Tail(output));
+                if (c1a == ToolStartFailed) throw new Fail(75, "1A 无法启动（分析输入）。\n" + Tail(output));
                 if (c1a != 0) throw new Fail(c1a == 65 || c1a == 66 ? c1a : 70, "1A 分析输入失败（退出码 " + c1a + "）:\n" + Tail(output));
 
                 IDictionary root = ReadJsonDict(manifest);
@@ -1094,7 +1151,8 @@ namespace BinaryShield.Module2B
                     Directory.CreateDirectory(repDir);
                     int c4a = RunTool(Path.Combine(binDir, "module_4a.exe"),
                         Quote(inputPath) + " " + Quote(rulesPath) + " " + Quote(repDir) + " --report-only", tmp, true, out output);
-                    if (c4a == -2) throw new Fail(75, "4A 超时（资格检查）。\n" + Tail(output));
+                    if (c4a == ToolTimedOut) throw new Fail(75, "4A 超时（资格检查）。\n" + Tail(output));
+                    if (c4a == ToolStartFailed) throw new Fail(75, "4A 无法启动（资格检查）。\n" + Tail(output));
                     if (c4a != 0) throw new Fail(MapVmExit(c4a), "4A 资格检查失败（退出码 " + c4a + "）:\n" + Tail(output));
                     IDictionary rep = ReadJsonDict(Path.Combine(repDir, "vm-report.json"));
                     foreach (object ro in AsList(Get(rep, "methods")) ?? new List<object>())
@@ -1191,6 +1249,14 @@ namespace BinaryShield.Module2B
             checks.Add(c);
         }
 
+        // 报告中的步骤值：子进程的退出码；超时与无法启动写成文字，不与退出码混淆（N-T6）。
+        private static object StepValue(int c)
+        {
+            if (c == ToolStartFailed) return "start-failed";
+            if (c == ToolTimedOut) return "timed-out";
+            return c;
+        }
+
         private static void WriteReport(string outPath, string route, Dictionary<string, object> steps, List<object> checks, int exitCode)
         {
             WriteReport(outPath, route, null, steps, checks, exitCode);
@@ -1284,65 +1350,71 @@ namespace BinaryShield.Module2B
             return defaultMs;
         }
 
-        // 返回子进程退出码；超时返回 -2；无法启动返回 -1（原因写入 output）。
+        // RunTool 的返回值：子进程的退出码，或下面两个特殊值（N-T6，2026-12-24）。
+        // 子进程自己返回 -1 或 -2 时，那是普通的退出码，不会与这两个值混淆。
+        private const int ToolStartFailed = int.MinValue;   // 无法启动：路径不存在、不是可执行文件、系统拒绝启动等
+        private const int ToolTimedOut = int.MinValue + 1;  // 超过 ToolTimeoutMs；进程树已结束
+
+        // 返回子进程退出码；超时返回 ToolTimedOut；无法启动返回 ToolStartFailed（原因写入 output）。
         // capture = true 时收集子进程输出（写日志用）；false 时输出直接显示在终端。
         private static int RunTool(string exe, string arguments, string workDir, bool capture, out string output)
         {
             output = "";
             StringBuilder log = new StringBuilder();
-            try
+            ProcessStartInfo psi = new ProcessStartInfo(exe, arguments);
+            psi.WorkingDirectory = workDir;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardInput = true;   // 子进程不会因等待输入而挂住
+            if (capture)
             {
-                ProcessStartInfo psi = new ProcessStartInfo(exe, arguments);
-                psi.WorkingDirectory = workDir;
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.RedirectStandardInput = true;   // 子进程不会因等待输入而挂住
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+            }
+
+            using (Process p = new Process())
+            {
+                p.StartInfo = psi;
                 if (capture)
                 {
-                    psi.RedirectStandardOutput = true;
-                    psi.RedirectStandardError = true;
+                    p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null) lock (log) log.AppendLine(e.Data);
+                    };
+                    p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null) lock (log) log.AppendLine(e.Data);
+                    };
                 }
-
-                using (Process p = new Process())
+                // 只有 Start 自己抛出的异常才表示"无法启动"；其它异常照常传出（Main 报为内部错误，70）。
+                try
                 {
-                    p.StartInfo = psi;
-                    if (capture)
-                    {
-                        p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
-                        {
-                            if (e.Data != null) lock (log) log.AppendLine(e.Data);
-                        };
-                        p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
-                        {
-                            if (e.Data != null) lock (log) log.AppendLine(e.Data);
-                        };
-                    }
                     p.Start();
-                    p.StandardInput.Close();
-                    if (capture)
-                    {
-                        p.BeginOutputReadLine();
-                        p.BeginErrorReadLine();
-                    }
-
-                    if (!p.WaitForExit(ToolTimeoutMs))
-                    {
-                        KillTree(p);
-                        DrainAsyncOutput(p);
-                        lock (log) output = log.ToString();
-                        output += "超时：" + Path.GetFileName(exe) + " 超过 " + ToolTimeoutMs + " 毫秒，已结束进程树。" + Environment.NewLine;
-                        return -2;
-                    }
-
-                    if (capture) DrainAsyncOutput(p);
-                    lock (log) output = log.ToString();
-                    return p.ExitCode;
                 }
-            }
-            catch (Exception ex)
-            {
-                output = "无法启动 " + Path.GetFileName(exe) + ": " + ex.Message;
-                return -1;
+                catch (Exception ex)
+                {
+                    output = "无法启动 " + Path.GetFileName(exe) + ": " + ex.Message;
+                    return ToolStartFailed;
+                }
+                try { p.StandardInput.Close(); } catch (Exception) { }   // 关不上时子进程最多等到超时
+                if (capture)
+                {
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                }
+
+                if (!p.WaitForExit(ToolTimeoutMs))
+                {
+                    KillTree(p);
+                    DrainAsyncOutput(p);
+                    lock (log) output = log.ToString();
+                    output += "超时：" + Path.GetFileName(exe) + " 超过 " + ToolTimeoutMs + " 毫秒，已结束进程树。" + Environment.NewLine;
+                    return ToolTimedOut;
+                }
+
+                if (capture) DrainAsyncOutput(p);
+                lock (log) output = log.ToString();
+                return p.ExitCode;
             }
         }
 

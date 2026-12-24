@@ -11,12 +11,18 @@
 #   Group T  timeouts and process-tree kill (spec 17.2; N-T1 to N-T3). BS_TOOL_TIMEOUT_MS = 3000 ms for this group.
 #            T1 Obfuscar hangs -> 75 in time, log says timeout; T2 grandchild gone; T3 1A hangs (routing call) -> 75;
 #            T3b 1A hangs (.NET 8 step call) -> 75; T4 2A hangs -> 75; T5 nothing published, out\work kept;
-#            T6 missing --obfuscar still 66; T7 the single-file review 1A hangs -> 75, out\protected removed (N-T4); T8 taskkill hangs, KillTree stays bounded (N-KT); T9 taskkill fails at once, Kill() fallback (N-KT).
+#            T6 missing --obfuscar still 66; T7 the single-file review 1A hangs -> 75, out\protected removed (N-T4); T8 taskkill hangs, KillTree stays bounded (N-KT); T9 taskkill fails at once, Kill() fallback (N-KT); T10 1C hangs -> 75 (N-T2 for 1C); T11 single-file review 1A cannot start (the step-1A call renames the stand-in) -> 75 (N-T4 rule).
 #            Every bs run in T has a 60 s watchdog (a red run ends quickly).
 #   Group TD directory-mode timeouts (spec 17.2): a hang at each external call of the directory route (16.4).
 #            TD1 routing 2A hangs; TD2 the 1A that the routing 2A starts hangs (tree kill reaches it);
 #            TD3 step 6, 1A on the work copy hangs; TD4 step 7, 2A on the work copy hangs; TD5 Obfuscar hangs (step 8);
 #            TD6 step 10, the review 1A hangs (real Obfuscar): out\protected removed (N-T4). Same 3 s timeout and 60 s watchdog as group T.
+#            TD7 step 10, the review 1A cannot start (the step-7 nested 1A call renames the stand-in): exit 75, out\protected removed (N-T4 rule).
+#   Group X  a tool that cannot start maps to 75 (N-T6): X1 routing 1A; X2 step 1A; X3 single-file 2A; X4 Obfuscar (dotnet
+#            not on PATH); X5 .NET Framework route, 1C; X6 review 1A exits -1 (a real exit code): exit 3; X7 directory
+#            listing 2A; X8 step 6 1A; X9 step 7 2A; X10 directory Obfuscar; X11 directory step-10 review 1A exits -1:
+#            exit 3; X12 analyze 1A.
+#   Group W  another DLL's check of a single-file run (D3) times out: a WARN, exit 0 (N-W1). W1.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File test_module_2b.ps1 -ObfuscarDll <path>\tools\net8.0\any\GlobalTools.dll
@@ -448,6 +454,7 @@ if (Test-Path -LiteralPath $ConfuserCli) {
 #              The second call, the .NET 8 route's 1A step, has "manifest" in its arguments and hangs like hang.exe.
 #              Group TD sets BS_PROXY_MARKER to another text (default "manifest"). The same proxy also stands in for
 #              module_2a.exe; it runs module_2a_real.exe then.
+#              BS_PROXY_MODE=exit-1 makes a marker call exit at once with -1 (a review 1A that cannot start: T11, TD7).
 #   GlobalTools.dll (.NET 8) stands in for Obfuscar. bs runs it as "dotnet GlobalTools.dll <obf.xml>"; it hangs.
 # BS_TOOL_TIMEOUT_MS is 3000 ms for this group only (N-T1). Unset, bs keeps its 10-minute timeout.
 # Every bs run here has a watchdog ($tWatchdogMs): if bs.exe is still alive after that, the benchmark kills its
@@ -503,6 +510,7 @@ public static class Program
                 return p.ExitCode;
             }
         }
+        if (string.Equals(Environment.GetEnvironmentVariable("BS_PROXY_MODE"), "exit-1")) return -1;
         long started = DateTime.UtcNow.ToFileTimeUtc();
         ProcessStartInfo psi = new ProcessStartInfo("ping", "-n 600 127.0.0.1");
         psi.UseShellExecute = false;
@@ -597,6 +605,80 @@ if ($obfBuildCode -ne 0 -or -not (Test-Path -LiteralPath $fakeObfDll)) {
     Write-Host "[fixture build failed] fake Obfuscar" -ForegroundColor Red
     $obfBuild
     exit 2
+}
+
+# Sab stand-in (N-T6; used by T11, TD7 and group X). It runs the real tool, $name_real.exe in the same folder, with the
+# same arguments. When the arguments contain BS_PROXY_MARKER, it renames BS_PROXY_SABOTAGE (default: itself) to <file>.gone
+# after the real run, so the next start of that file fails: a real start failure. A call that also contains BS_PROXY_UNLESS
+# does not rename (TD7 uses it to skip the step-6 call). With BS_PROXY_MODE=exit-1 a marker call
+# returns -1 at once instead (a real exit code -1, which is not a start failure).
+$sabCs = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        string self = Path.GetFileNameWithoutExtension(System.Reflection.Assembly.GetEntryAssembly().Location);
+        string marker = Environment.GetEnvironmentVariable("BS_PROXY_MARKER") ?? "";
+        bool hit = marker.Length > 0 && string.Join(" ", args).IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0;
+        if (hit && string.Equals(Environment.GetEnvironmentVariable("BS_PROXY_MODE"), "exit-1")) return -1;
+        string line = "";
+        foreach (string a in args) { line += "\"" + a + "\" "; }
+        int code;
+        ProcessStartInfo real = new ProcessStartInfo(Path.Combine(dir, self + "_real.exe"), line.Trim());
+        real.UseShellExecute = false;
+        using (Process p = Process.Start(real))
+        {
+            p.WaitForExit();
+            code = p.ExitCode;
+        }
+        string unless = Environment.GetEnvironmentVariable("BS_PROXY_UNLESS") ?? "";
+        bool skip = unless.Length > 0 && string.Join(" ", args).IndexOf(unless, StringComparison.OrdinalIgnoreCase) >= 0;
+        if (hit && !skip)
+        {
+            string target = Environment.GetEnvironmentVariable("BS_PROXY_SABOTAGE");
+            if (string.IsNullOrEmpty(target)) target = self + ".exe";
+            string from = Path.Combine(dir, target);
+            string to = from + ".gone";
+            if (File.Exists(to)) File.Delete(to);
+            File.Move(from, to);
+        }
+        return code;
+    }
+}
+
+'@
+$sabDir = Join-Path $fx "sab"
+New-Item -ItemType Directory -Force -Path $sabDir | Out-Null
+$sabSrc = Join-Path $sabDir "sab.cs"
+$sabExe = Join-Path $sabDir "sab.exe"
+[IO.File]::WriteAllText($sabSrc, $sabCs, $utf8NoBom)
+$ErrorActionPreference = "Continue"
+$sabBuild = (& $csc /nologo /target:exe ("/out:" + $sabExe) $sabSrc 2>&1 | Out-String)
+$sabCode = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($sabCode -ne 0 -or -not (Test-Path -LiteralPath $sabExe)) {
+    Write-Host "[csc failed] $sabBuild" -ForegroundColor Red
+    exit 2
+}
+# Fresh tool folders for one case, each a copy of $dist. New-SabBin puts the stand-in in place of $name.exe;
+# New-BadBin replaces $file with a text file, which cannot be started.
+function New-SabBin([string]$tag, [string]$name) {
+    $b = Join-Path $work ("sab_" + $tag)
+    Copy-Item -LiteralPath $dist -Destination $b -Recurse
+    Copy-Item -LiteralPath (Join-Path $b ($name + ".exe")) -Destination (Join-Path $b ($name + "_real.exe")) -Force
+    Copy-Item -LiteralPath $sabExe -Destination (Join-Path $b ($name + ".exe")) -Force
+    return $b
+}
+function New-BadBin([string]$tag, [string]$file) {
+    $b = Join-Path $work ("bad_" + $tag)
+    Copy-Item -LiteralPath $dist -Destination $b -Recurse
+    Set-Content -LiteralPath (Join-Path $b $file) -Value "not a program" -Encoding ASCII
+    return $b
 }
 
 # Copies of the flat tool folder, each with one child replaced.
@@ -846,6 +928,36 @@ try {
     Check "T" "T9 taskkill fails at once: KillTree falls back to Kill() on the proxy; exit 75 within the time limit, proxy gone, out\protected removed (N-KT)" $t9Ok ("exit " + $r9.Code + ", watchdog killed: " + $r9.Killed + ", " + [math]::Round($h9.Since, 1) + " s after the fake started; taskkill called: " + $tk9Called + "; output " + $r9.Out.Length + " chars")
     Write-Output ("INFO  T  T9 ping grandchild still alive when bs.exe exited (Kill() ends only the direct child): " + $(if ($script:t9GrandAlive) { "yes" } else { "no" }))
 
+    # T10: .NET Framework route, 1C hangs (N-T2 extended to 1C; decision 2026-12-23). The 1C proxy hangs on "--confuser",
+    # which only the 1C call has. bin_1c is a fresh copy of dist (no fake taskkill next to bs.exe). --confuser points at an
+    # existing file; bs only checks that it exists, and 1C hangs before ConfuserEx2 runs. Expected: exit 75 within the time
+    # limit, timeout text, grandchild gone, no out\protected (the unfinished 1C output is not published).
+    $bin1c = Join-Path $tRoot "bin_1c"
+    Copy-Item -LiteralPath $dist -Destination $bin1c -Recurse
+    Copy-Item -LiteralPath (Join-Path $dist "module_1c.exe") -Destination (Join-Path $bin1c "module_1c_real.exe") -Force
+    Copy-Item -LiteralPath $proxyExe -Destination (Join-Path $bin1c "module_1c.exe") -Force
+    $t10Pid = Join-Path $tRoot "t10.pid"
+    $t10Out = Join-Path $tRoot "t10_out"
+    $env:BS_FAKE_PIDFILE = $t10Pid
+    $env:BS_PROXY_MARKER = "--confuser"
+    $r10 = Invoke-Bounded $bs @("protect", $fxSample, "--out", $t10Out, "--bin-dir", $bin1c, "--confuser", $fxApp) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    $h10 = Get-HangResult $r10 $t10Pid
+    $t10Ok = ($null -ne $h10.Fake) -and (-not $r10.Killed) -and ($r10.Code -eq 75) -and ($h10.Since -le $tLimitSec) -and ($r10.Out -match $timeoutPat) -and (Wait-PingGone $h10.Fake.Grand 5000) -and (-not (Test-Path -LiteralPath (Join-Path $t10Out "protected")))
+    Check "T" "T10 .NET Framework route, 1C hangs: exit 75, within the time limit, timeout text, grandchild gone, no out\protected (N-T2 for 1C)" $t10Ok ("exit " + $r10.Code + ", watchdog killed: " + $r10.Killed + ", " + [math]::Round($h10.Since, 1) + " s after the fake started")
+
+    # T11: single-file .NET 8 route, the review 1A cannot start (N-T5, N-T6). The 1A stand-in renames itself after the
+    # step-1A call (its arguments contain "manifest.json"), so the review call cannot start: a real start failure (75).
+    # Expected: exit 75, review text, out\protected removed, out\work\protected\Sample.dll kept (N-T4 rule).
+    $binT11 = New-SabBin "t11" "module_1a"
+    $t11Out = Join-Path $tRoot "t11_out"
+    $env:BS_PROXY_MARKER = "manifest.json"
+    $r11 = Invoke-Bounded $bs @("protect", $dll8, "--out", $t11Out, "--bin-dir", $binT11, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    $t11Ok = (-not $r11.Killed) -and ($r11.Code -eq 75) -and ($r11.Out -match $t7Rev) -and (-not (Test-Path -LiteralPath (Join-Path $t11Out "protected"))) -and (Test-Path -LiteralPath (Join-Path $t11Out "work\protected\Sample.dll"))
+    $t11State = $(if (Test-Path -LiteralPath (Join-Path $t11Out "protected")) { "present" } else { "removed" })
+    Check "T" "T11 single-file review 1A cannot start (the step-1A call renamed the stand-in): exit 75, review text, out\protected removed, out\work kept (N-T4 rule)" $t11Ok ("exit " + $r11.Code + ", watchdog killed: " + $r11.Killed + "; out\protected " + $t11State)
+
     # ---------- Group TD: timeouts in directory mode (spec 17.2; steps of 16.4) ----------
     # Each case hangs one external call of the directory route. The input is a folder holding the .NET 8 sample.
     $tdIn = Join-Path $tRoot "td_in"
@@ -904,6 +1016,145 @@ try {
     $ok = (Test-HangTimeout $c $timeoutPat) -and ($c.R.Out -match $tdRev) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work")) -and (-not (Test-Path -LiteralPath (Join-Path $c.Dir "protected"))) -and (Test-Path -LiteralPath (Join-Path $c.Dir "work\protected\Sample.dll"))
     $td6State = $(if (Test-Path -LiteralPath (Join-Path $c.Dir "protected")) { "present" } else { "removed" })
     Check "TD" "TD6 step 10, review 1A hangs (real Obfuscar): exit 75, timeout text names the review, out\protected removed, out\work kept (N-T4)" $ok ((Get-HangText $c) + "; out\protected " + $td6State)
+    # TD7: step 10, the review 1A cannot start (N-T6). The 1A stand-in renames itself after the nested 1A call that 2A makes in
+    # step 7 (marker: the work copy path; BS_PROXY_UNLESS skips the step-6 call, which has the same path), so the step-10 call
+    # cannot start. Output expectations as TD6: out\protected removed, out\work kept (N-T4 rule).
+    $binTd7 = New-SabBin "td7" "module_1a"
+    $td7Out = Join-Path $tRoot "td7_out"
+    $env:BS_PROXY_MARKER = "work\in\Sample.dll"
+    $env:BS_PROXY_UNLESS = "manifests-in"
+    $r7d = Invoke-Bounded $bs @("protect", $tdIn, "--out", $td7Out, "--bin-dir", $binTd7, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_UNLESS -ErrorAction SilentlyContinue
+    $td7Ok = (-not $r7d.Killed) -and ($r7d.Code -eq 75) -and ($r7d.Out -match $tdRev) -and (Test-Path -LiteralPath (Join-Path $td7Out "work")) -and (-not (Test-Path -LiteralPath (Join-Path $td7Out "protected"))) -and (Test-Path -LiteralPath (Join-Path $td7Out "work\protected\Sample.dll"))
+    $td7State = $(if (Test-Path -LiteralPath (Join-Path $td7Out "protected")) { "present" } else { "removed" })
+    Check "TD" "TD7 step 10, review 1A cannot start (the step-7 nested 1A call renamed the stand-in): exit 75, review text, out\protected removed, out\work kept (N-T4 rule)" $td7Ok ("exit " + $r7d.Code + ", watchdog killed: " + $r7d.Killed + "; out\protected " + $td7State)
+
+    # ---------- Group X: a tool that cannot start (N-T6, 2026-12-24) ----------
+    # A child that cannot start maps to 75, as a timeout does. A non-zero exit keeps its old mapping.
+    $xCant = [regex]::Unescape('\u65e0\u6cd5\u542f\u52a8')
+    $xRoot = Join-Path $tRoot "X"
+    $xDirIn = Join-Path $xRoot "dirIn"       # directory input; the 1A call of the listing has "dirIn\Sample.dll" in its arguments
+    New-Item -ItemType Directory -Force -Path $xDirIn | Out-Null
+    Copy-Item -Path (Join-Path $sample8Out "Sample.*") -Destination $xDirIn -Force
+
+    # X1: routing 1A cannot start: exit 75, the text says so, --out is not created.
+    $x1Out = Join-Path $xRoot "x1_out"
+    $r = Invoke-Bounded $bs @("protect", $dll8, "--out", $x1Out, "--bin-dir", (New-BadBin "x1" "module_1a.exe"), "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('1A.*' + $xCant)) -and (-not (Test-Path -LiteralPath $x1Out))
+    Check "X" "X1 routing 1A cannot start: exit 75, start-failure text, --out not created (N-T6)" $ok ("exit " + $r.Code)
+
+    # X2: step 1A cannot start: the routing 1A (arguments contain "route.json") runs and then renames itself.
+    $x2Bin = New-SabBin "x2" "module_1a"
+    $x2Out = Join-Path $xRoot "x2_out"
+    $env:BS_PROXY_MARKER = "route.json"
+    $r = Invoke-Bounded $bs @("protect", $dll8, "--out", $x2Out, "--bin-dir", $x2Bin, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('1A.*' + $xCant)) -and ($r.Out -match $tdAt1A) -and (-not (Test-Path -LiteralPath (Join-Path $x2Out "protected")))
+    Check "X" "X2 step 1A cannot start (the routing 1A renamed the stand-in): exit 75, text names the work copy, no protected output (N-T6)" $ok ("exit " + $r.Code)
+
+    # X3: single-file 2A cannot start: exit 75.
+    $x3Out = Join-Path $xRoot "x3_out"
+    $r = Invoke-Bounded $bs @("protect", $dll8, "--out", $x3Out, "--bin-dir", (New-BadBin "x3" "module_2a.exe"), "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('2A.*' + $xCant)) -and (-not (Test-Path -LiteralPath (Join-Path $x3Out "protected")))
+    Check "X" "X3 single-file 2A cannot start: exit 75, start-failure text, no protected output (N-T6)" $ok ("exit " + $r.Code)
+
+    # X4: Obfuscar cannot start: "dotnet" is not on PATH for this run (the only way to make Process.Start fail here).
+    $x4Out = Join-Path $xRoot "x4_out"
+    $savedPath = $env:PATH
+    $env:PATH = "C:\Windows\System32"
+    try { $r = Invoke-Bounded $bs @("protect", $dll8, "--out", $x4Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll) $tWatchdogMs }
+    finally { $env:PATH = $savedPath }
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('Obfuscar.*' + $xCant))
+    Check "X" "X4 Obfuscar cannot start (dotnet not found): exit 75, text names Obfuscar (N-T6)" $ok ("exit " + $r.Code)
+
+    # X5: .NET Framework route, 1C cannot start: exit 75, no protected output.
+    $x5Out = Join-Path $xRoot "x5_out"
+    $r = Invoke-Bounded $bs @("protect", $fxSample, "--out", $x5Out, "--bin-dir", (New-BadBin "x5" "module_1c.exe"), "--confuser", $fakeConf) $tWatchdogMs
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('1C.*' + $xCant)) -and (-not (Test-Path -LiteralPath (Join-Path $x5Out "protected")))
+    Check "X" ".NET Framework route, 1C cannot start: exit 75, start-failure text (N-T6)" $ok ("exit " + $r.Code)
+
+    # X6: single-file review, the 1A returns -1 (a real exit code: BS_PROXY_MODE=exit-1, not a start failure). The review
+    # FAILs and the output stays: exit 3, as before N-T6.
+    $x6Out = Join-Path $xRoot "x6_out"
+    $env:BS_PROXY_MARKER = "manifest-protected"
+    $env:BS_PROXY_MODE = "exit-1"
+    $r = Invoke-Bounded $bs @("protect", $dll8, "--out", $x6Out, "--bin-dir", $bin1aStep, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 3) -and (Test-Path -LiteralPath (Join-Path $x6Out "protected\Sample.dll"))
+    Check "X" "X6 single-file review: 1A exits -1 (a real exit code): exit 3 (review FAIL), protected output kept (N-T6)" $ok ("exit " + $r.Code)
+
+    # X7: directory input, the listing 2A cannot start: exit 75, --out is not created.
+    $x7Out = Join-Path $xRoot "x7_out"
+    $r = Invoke-Bounded $bs @("protect", $xDirIn, "--out", $x7Out, "--bin-dir", (New-BadBin "x7" "module_2a.exe"), "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('2A.*' + $xCant)) -and (-not (Test-Path -LiteralPath $x7Out))
+    Check "X" "X7 directory input, listing 2A cannot start: exit 75, start-failure text, --out not created (N-T6)" $ok ("exit " + $r.Code)
+
+    # X8: directory input, step 6 (1A on the work copy) cannot start: the listing's 1A call (path contains "dirIn\Sample.dll")
+    # runs and then renames the 1A stand-in, so the step-6 start fails.
+    $x8Bin = New-SabBin "x8" "module_1a"
+    $x8Out = Join-Path $xRoot "x8_out"
+    $env:BS_PROXY_MARKER = "dirIn\Sample.dll"
+    $r = Invoke-Bounded $bs @("protect", $xDirIn, "--out", $x8Out, "--bin-dir", $x8Bin, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('1A.*' + $xCant)) -and ($r.Out -match $tdAt1A) -and (-not (Test-Path -LiteralPath (Join-Path $x8Out "protected")))
+    Check "X" "X8 directory input, step 6 (1A on the work copy) cannot start: exit 75, start-failure text (N-T6)" $ok ("exit " + $r.Code)
+
+    # X9: directory input, step 7 (2A on the work copy) cannot start: the listing's 1A call renames module_2a.exe.
+    $x9Bin = New-SabBin "x9" "module_1a"
+    $x9Out = Join-Path $xRoot "x9_out"
+    $env:BS_PROXY_MARKER = "dirIn\Sample.dll"
+    $env:BS_PROXY_SABOTAGE = "module_2a.exe"
+    $r = Invoke-Bounded $bs @("protect", $xDirIn, "--out", $x9Out, "--bin-dir", $x9Bin, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_SABOTAGE -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('2A.*' + $xCant)) -and ($r.Out -match $tdAt2A) -and (-not (Test-Path -LiteralPath (Join-Path $x9Out "protected")))
+    Check "X" "X9 directory input, step 7 (2A on the work copy) cannot start: exit 75, start-failure text (N-T6)" $ok ("exit " + $r.Code)
+
+    # X10: directory input, Obfuscar cannot start (dotnet not on PATH): exit 75, the text names Obfuscar.
+    $x10Out = Join-Path $xRoot "x10_out"
+    $savedPath = $env:PATH
+    $env:PATH = "C:\Windows\System32"
+    try { $r = Invoke-Bounded $bs @("protect", $xDirIn, "--out", $x10Out, "--bin-dir", $dist, "--obfuscar", $ObfuscarDll) $tWatchdogMs }
+    finally { $env:PATH = $savedPath }
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('Obfuscar.*' + $xCant))
+    Check "X" "X10 directory input, Obfuscar cannot start (dotnet not found): exit 75, text names Obfuscar (N-T6)" $ok ("exit " + $r.Code)
+
+    # X11: directory input, the step-10 review 1A exits -1 (a real exit code): the review FAILs, exit 3, output kept.
+    $x11Out = Join-Path $xRoot "x11_out"
+    $env:BS_PROXY_MARKER = "manifests-out"
+    $env:BS_PROXY_MODE = "exit-1"
+    $r = Invoke-Bounded $bs @("protect", $xDirIn, "--out", $x11Out, "--bin-dir", $bin1aStep, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
+    $ok = (-not $r.Killed) -and ($r.Code -eq 3) -and (Test-Path -LiteralPath (Join-Path $x11Out "protected\Sample.dll"))
+    Check "X" "X11 directory input, step-10 review 1A exits -1 (a real exit code): exit 3 (review FAIL), protected output kept (N-T6)" $ok ("exit " + $r.Code)
+
+    # X12: analyze, 1A cannot start: exit 75 (analyze forwards 1A's exit code; a start failure is 75, as a timeout is).
+    $x12Bin = New-BadBin "x12" "module_1a.exe"
+    $r = Invoke-Bounded (Join-Path $x12Bin "bs.exe") @("analyze", $dll8, (Join-Path $xRoot "x12.json")) $tWatchdogMs
+    $ok = (-not $r.Killed) -and ($r.Code -eq 75) -and ($r.Out -match ('1A.*' + $xCant))
+    Check "X" "X12 analyze, 1A cannot start: exit 75, start-failure text (N-T6)" $ok ("exit " + $r.Code)
+
+    # ---------- Group W: the other-DLL check of a single-file run (N-W1, 2026-12-24) ----------
+    # W1: another .dll in the folder is checked only for a WARN (D3). Its 1A call hangs (marker "other_" is in the arguments
+    # of that check only), so the check times out. The run itself still succeeds: exit 0, the WARN names the file.
+    $wIn = Join-Path $xRoot "warnIn"
+    New-Item -ItemType Directory -Force -Path $wIn | Out-Null
+    Copy-Item -Path (Join-Path $sample8Out "Sample.*") -Destination $wIn -Force
+    Set-Content -LiteralPath (Join-Path $wIn "Extra.dll") -Value "not a program" -Encoding ASCII
+    $w1Out = Join-Path $xRoot "w1_out"
+    $w1Pid = Join-Path $xRoot "w1.pid"
+    $env:BS_FAKE_PIDFILE = $w1Pid
+    $env:BS_PROXY_MARKER = "other_"
+    $r = Invoke-Bounded $bs @("protect", (Join-Path $wIn "Sample.dll"), "--out", $w1Out, "--bin-dir", $bin1aStep, "--obfuscar", $ObfuscarDll) $tWatchdogMs
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_FAKE_PIDFILE -ErrorAction SilentlyContinue
+    $h = Get-HangResult $r $w1Pid
+    $w1Warn = [regex]::Unescape('\u65e0\u6cd5\u68c0\u67e5') + '.*Extra\.dll'
+    $ok = (-not $r.Killed) -and ($r.Code -eq 0) -and ($r.Out -match $w1Warn) -and (Test-Path -LiteralPath (Join-Path $w1Out "protected\Sample.dll")) -and ($null -ne $h.Fake) -and (Wait-PingGone $h.Fake.Grand 5000)
+    Check "W" "W1 the other DLL's 1A check times out: exit 0, WARN names Extra.dll, protected output written, grandchild gone (N-W1)" $ok ("exit " + $r.Code + ", " + [math]::Round($h.Since, 1) + " s after the fake started")
 }
 finally {
     Remove-Item Env:BS_TOOL_TIMEOUT_MS -ErrorAction SilentlyContinue
@@ -911,6 +1162,7 @@ finally {
     Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
     Remove-Item Env:BS_FAKE_TASKKILL_LOG -ErrorAction SilentlyContinue
     Remove-Item Env:BS_FAKE_TASKKILL_MODE -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_PROXY_MODE -ErrorAction SilentlyContinue
     Stop-OurFakeTaskkill (Join-Path $tRoot "t8_taskkill.txt") (Join-Path $tRoot "bin_kt\taskkill.exe")
     foreach ($gp in $tGrand) { if (Test-PingAlive $gp) { Stop-Process -Id $gp -Force -ErrorAction SilentlyContinue } }
 }
@@ -918,7 +1170,7 @@ finally {
 # ---------- summary ----------
 Write-Output ""
 Write-Output "---"
-foreach ($g in @("R", "E", "F", "T", "TD")) {
+foreach ($g in @("R", "E", "F", "T", "TD", "X", "W")) {
     $items = @($results | Where-Object { $_.Group -eq $g })
     $p = @($items | Where-Object { $_.Pass }).Count
     Write-Output ("group {0}: {1} of {2} PASS" -f $g, $p, $items.Count)
