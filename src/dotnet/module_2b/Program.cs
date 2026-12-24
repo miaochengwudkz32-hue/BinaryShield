@@ -1361,6 +1361,8 @@ namespace BinaryShield.Module2B
         }
 
         // 先用 taskkill 结束整棵进程树；失败时退回到只结束本进程。
+        // taskkill 的输出用不到：异步读取并丢弃。不用 ReadToEnd，它在 taskkill 挂住时会一直等。
+        // 等待有上限（DrainTimeoutMs）：超时后不再等，也不结束 taskkill（N-KT，2026-12-23）。
         private static void KillTree(Process p)
         {
             try
@@ -1372,8 +1374,10 @@ namespace BinaryShield.Module2B
                 k.RedirectStandardError = true;
                 using (Process tk = Process.Start(k))
                 {
-                    tk.StandardOutput.ReadToEnd();
-                    tk.StandardError.ReadToEnd();
+                    tk.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { };
+                    tk.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { };
+                    tk.BeginOutputReadLine();
+                    tk.BeginErrorReadLine();
                     tk.WaitForExit(DrainTimeoutMs);
                 }
             }
