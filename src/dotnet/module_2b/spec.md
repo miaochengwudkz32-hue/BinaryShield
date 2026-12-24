@@ -199,7 +199,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 - **1A 对没有 `TargetFrameworkAttribute` 的程序集，`targetFramework` 回退为运行时版本**（如 `v4.0.30319`）。2B 把它当作不受支持的框架，以 65 拒绝（基准 R17）。VS 构建的 .NET Framework 程序都带该属性，不受影响。`tests/test_files/sample.dll` 由 csc 编译、没有该属性，所以 FX 基准样本改为生成带 `.NETFramework,Version=v4.7` 属性的程序集。
 - **F2、F3 已在本机用真实 ConfuserEx2 1.6.0 验证。** F3 的输入是一个 .NET Framework 程序集，它引用的 DLL 没有放进输入目录，ConfuserEx2 因此报 `Could not resolve assembly`；1C 返回 70，2B 映射为 75。映射规则：先看 1A、1B 是否成功（`NotRun()` 的退出码是 -1），再看 ConfuserEx2 步骤的退出码。
 - **FX 路由的 `checks` 沿用 1C 报告的条目。** 字段为 `id`、`name`、`status`、`detail`，已在 F2 中核对。
-- **超时与进程树结束（`KillTree`）：单文件路线的 1A、2A、Obfuscar 超时，以及单文件复核超时，有自动化测试（组 T，见 17.2）；目录路线的每个外部调用超时也有自动化测试（组 TD，见 17.2，2026-12-23）。** 没有自动测试的部分：默认 10 分钟（自动化基准只能用 `BS_TOOL_TIMEOUT_MS` 缩短；一次性运行的结果见 17.2）；工具无法启动（-1）的分支；`taskkill` 失败后的 `Kill()` 回退分支；1C 的超时（仍映射为 70，N-T2 不包括 1C，待定）。同目录其它 DLL 的 1A 预检（只用于警告，`WarnOtherManagedDlls`）超时时只被忽略，不影响退出码（待定）。
+- **超时与进程树结束（`KillTree`）：单文件路线的 1A、2A、Obfuscar 超时，以及单文件复核超时，有自动化测试（组 T，见 17.2）；目录路线的每个外部调用超时也有自动化测试（组 TD，见 17.2，2026-12-23）。** 没有自动测试的部分：默认 10 分钟（自动化基准只能用 `BS_TOOL_TIMEOUT_MS` 缩短；一次性运行的结果见 17.2）；工具无法启动（-1）的分支；1C 的超时（仍映射为 70，N-T2 不包括 1C，待定）。同目录其它 DLL 的 1A 预检（只用于警告，`WarnOtherManagedDlls`）超时时只被忽略，不影响退出码（待定）。
 - **`analyze` 不带输出文件时，JSON 直接打印到终端**：2026-12-21 起由基准 R18 覆盖（退出码 0，标准输出为可解析的 JSON，含 .NET Framework 目标）。
 
 ## 13. 确认时的修正（2026-11-20）
@@ -414,7 +414,7 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
   - T4：2A 超时：退出码 75（见 N-T2）。
   - T5：T1、T3、T3b、T4 之后，输出目录没有成功结果；`out\work` 按 16.13 保留供排查（T3 例外，见下方状态）。代码核实：只有成功时才删除 `out\work`。
   - T6：`--obfuscar` 文件不存在：退出码 66（已有行为，回归）。
-  - 不作为必过项：工具无法启动（退出码 -1，应为 75），以及 `taskkill` 失败后 `Kill()` 的回退分支。两者难以稳定触发，记为风险。
+  - 不作为必过项：工具无法启动（退出码 -1，应为 75）。它难以稳定触发，记为风险。`taskkill` 失败后的 `Kill()` 回退由 T9 覆盖（2026-12-23）。
 - **决定。**
   - **N-T2（2026-12-22）：1A、2A 超时映射为 75。** 按现有代码，超时（-2）→ 70。7 节写的 75 是“外部工具失败：ConfuserEx2 或 Obfuscar 无法运行、超时”，70 是“内部步骤失败（非工具错误）”。超时统一为 75（已于 2026-12-23 实现）。实现时要按 `RunTool` 的返回值 -2 判断超时，不能按退出码 75 判断：目录模式中 2A 的退出码 75 表示某个 DLL 的 1A 失败，按 D2 映射为 70。
   - **N-T3（2026-12-22）：超时测试加入基准。** 组 T（T1–T6，另有 T3b）在 `test_module_2b.ps1` 中，时长由环境变量控制（3000 ms）。
@@ -429,10 +429,12 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 - **结果（N-T4，2026-12-23）。** 修复前的红色运行（旧的 bs.exe，解码已修正）：T7 和 TD6 FAIL，都是 `out\protected` 仍然存在；其余检查全部 PASS（T 7/8，TD 5/6）。修复后（重建 `dist\bs.exe`，SHA256 C281F60E…）：`test_module_2b.ps1` 退出码 0，R 19、E 13、F 10、T 8、TD 6，T7 与 TD6 显示 `out\protected` 已删除。`test_module_2b_dir.ps1`（不带 `-RunUi`）：DR 11、DA 18、DX 4、DK 3、DB 4、DS 3、DF 2、DV 13，退出码 4，唯一的 NOT RUN 是 DV 的 UI 运行。`test_module_2b_selfcontained.ps1`：S 5/5。`test_module_2b_vm.ps1`：V 11/11、CV 5/5。UI 部分没有重跑（会移动鼠标，需要用户同意）。
 - **待定（N-T4 之后）：复核的 1A 无法启动（退出码 -1）。** 目录路线的第 10 步和单文件复核中，-1 使复核清单为空，n1 判 FAIL，退出码 3，输出保留。17.2 的“不作为必过项”条目写的是 75。没有改：映射为 75 还是保留 3 需要用户决定，而且基准没有覆盖这个分支。
 - **决定（N-KT，2026-12-23）：`KillTree` 的等待有上限。** 原来的 `KillTree` 在 `WaitForExit` 之前同步 `ReadToEnd` 读取 taskkill 的输出；taskkill 挂住时 `ReadToEnd` 没有上限，超时可能远超 `DrainTimeoutMs`（5 秒）。现在 taskkill 的输出异步读取并丢弃，等待最多 `DrainTimeoutMs`；超时后不再等，也不结束 taskkill（结束它只会留下一半的进程树）。代码：`src\dotnet\module_2b\Program.cs` 的 `KillTree`（1363–1391 行）。
-- **用例 T8（N-KT）。** 与 T7 相同（单文件复核的 1A 挂起，`out\protected` 应被删除），另加一个挂起的假 taskkill（启动后记录自己的 PID 和参数，然后不退出）。检查：taskkill 以 `/T /F /PID <代理的 PID>` 被调用；看门狗没有结束 bs.exe；退出码 75；耗时不超过 14 秒（3 秒超时、5 秒 taskkill 等待、5 秒输出等待，加 1 秒余量）；代理已不存在；`out\protected` 已删除；`out\work\protected\Sample.dll` 保留。`taskkill` 立即失败（非零退出）时的 `Kill()` 回退仍未测试。
+- **用例 T8（N-KT）。** 与 T7 相同（单文件复核的 1A 挂起，`out\protected` 应被删除），另加一个挂起的假 taskkill（启动后记录自己的 PID 和参数，然后不退出）。检查：taskkill 以 `/T /F /PID <代理的 PID>` 被调用；看门狗没有结束 bs.exe；退出码 75；耗时不超过 14 秒（3 秒超时、5 秒 taskkill 等待、5 秒输出等待，加 1 秒余量）；代理已不存在；`out\protected` 已删除；`out\work\protected\Sample.dll` 保留。`taskkill` 立即失败时的 `Kill()` 回退见用例 T9。
 - **T8 的测试修正（2026-12-23，两次）。** 第一次绿色运行：耗时按输出等待之后的时刻计算，多算了两次 10 秒的输出等待（33.3 秒），T8 判 FAIL。修正：bs.exe 退出后立即记录时间。第二次：耗时 13.2 秒，但输出没有通过匹配，T8 仍判 FAIL（当时没有记录输出长度）。原因：假 taskkill 仍占着 bs.exe 的输出管道（它是 bs.exe 启动的子进程，最可能是继承了句柄；这是由结果推断的，未单独验证），读取输出要等到 10 秒上限，然后放弃。修正：bs.exe 退出后，先结束孙进程 ping 和假 taskkill（都只在 PID 仍是原来的进程时），再读取输出。修正后输出为 62 个字符，T8 PASS。
+- **用例 T9（N-KT，2026-12-23）。** 与 T8 相同，但假 taskkill 启动后立即以退出码 1 结束（环境变量 `BS_FAKE_TASKKILL_MODE=fail`）。于是 `KillTree` 调用 `Kill()`，只结束直接子进程（代理）。检查：taskkill 以 `/T /F /PID <代理的 PID>` 被调用；看门狗没有结束 bs.exe；退出码 75；耗时不超过 14 秒；代理已不存在；`out\protected` 已删除；`out\work\protected\Sample.dll` 保留。另记一行 INFO（不计入 PASS/FAIL）：bs.exe 退出时孙进程 ping 是否仍在运行。`Kill()` 不结束孙进程，所以预计仍在运行；这是已知限制，测试在 bs.exe 退出后将其结束，与 T8 相同。代理本身不会自行退出，所以“代理已不存在”依赖 `Kill()` 回退：没有这个回退，该项会 FAIL（由代码推断，未用故意破坏的版本验证）。
 - **已知限制（N-KT，2026-12-23 决定：保留，不改代码）。** 这些负面作用只在超时之后出现（进程树没有完全结束，或输出文件被占用），正常运行不受影响。 (a) taskkill 超过 5 秒才返回时，bs.exe 已继续删除 `out\protected`；之后 taskkill 可能仍在结束进程树，孙进程可能在删除期间还在写文件。只调用 `tk.Kill()` 不能解决（它只结束 taskkill）。(b) `RemoveProtected` 删除失败只打印 WARN，退出码仍是 75，与删除成功无法区分。(c) 同一原因的另一个影响：挂住的 taskkill 占着 bs.exe 的输出句柄，读取 bs.exe 输出直到 EOF 的调用方，要等到 taskkill 结束；bs.exe 自己的退出时间有上限，EOF 没有（推断，未单独验证）。根治要枚举并结束子进程，或阻止子进程继承句柄；两者都需要新代码，本次不做。
 - **结果（N-KT，2026-12-23）。** 修复后，`test_module_2b.ps1` 退出码 0：R 19/19、E 13/13、F 10/10、T 9/9（T8：退出码 75，耗时 13.2 秒，上限 14 秒，输出 62 个字符，taskkill 以 `/T /F /PID <代理的 PID>` 被调用）、TD 6/6，`SUMMARY: PASS - all checks`。`test_module_2b_selfcontained.ps1`：S 5/5。`test_module_2b_vm.ps1`：V 11/11、CV 5/5。`test_module_2b_dir.ps1`（不带 `-RunUi`）：DR 11、DA 18、DX 4、DK 3、DB 4、DS 3、DF 2、DV 13，DV 的 UI 运行 NOT RUN（退出码 4，预期）。这些运行用的是修复后重建的 `dist\bs.exe`（SHA256 343A6868…）。`-RunUi`（经用户同意，桌面已解锁）：退出码 0，DR 11、DA 18、DX 4、DK 3、DB 4、DS 3、DF 2、DV 15，0 FAIL；UI 普通发布 10/10，bs.exe 保护版 10/10。
+- **结果（T9，2026-12-23）。** `test_module_2b.ps1` 退出码 0：R 19/19、E 13/13、F 10/10、T 10/10（T9：退出码 75，耗时 8 秒，taskkill 以 `/T /F /PID <代理的 PID>` 被调用，代理已不存在，`out\protected` 已删除；INFO：bs.exe 退出时孙进程 ping 仍在运行，即上面的已知限制）、TD 6/6，`SUMMARY: PASS - all checks`。T8 耗时 13.2 秒，余量约 0.8 秒，与上次相同。
 - **默认 10 分钟（一次性运行，2026-12-23，不在基准中）。** 没有设置 `BS_TOOL_TIMEOUT_MS`，`--bin-dir` 指向一个 `module_2a.exe` 替身（挂起并带孙进程）的 `dist` 副本，输入为一个目录。结果：退出码 75，耗时 602.5 秒；输出 `超时：module_2a.exe 超过 600000 毫秒，已结束进程树。`，随后 `错误: 2A 超时（列出输入目录）。`；孙进程（ping）已不存在。这证明默认常量（600000 毫秒）在路由调用上生效。这次一次性检查的脚本和日志不在仓库中。
 
 ## 18. 4A 接入 bs.exe（已确认，已实现）

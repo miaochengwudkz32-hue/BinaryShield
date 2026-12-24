@@ -11,7 +11,7 @@
 #   Group T  timeouts and process-tree kill (spec 17.2; N-T1 to N-T3). BS_TOOL_TIMEOUT_MS = 3000 ms for this group.
 #            T1 Obfuscar hangs -> 75 in time, log says timeout; T2 grandchild gone; T3 1A hangs (routing call) -> 75;
 #            T3b 1A hangs (.NET 8 step call) -> 75; T4 2A hangs -> 75; T5 nothing published, out\work kept;
-#            T6 missing --obfuscar still 66; T7 the single-file review 1A hangs -> 75, out\protected removed (N-T4); T8 taskkill hangs, KillTree stays bounded (N-KT).
+#            T6 missing --obfuscar still 66; T7 the single-file review 1A hangs -> 75, out\protected removed (N-T4); T8 taskkill hangs, KillTree stays bounded (N-KT); T9 taskkill fails at once, Kill() fallback (N-KT).
 #            Every bs run in T has a 60 s watchdog (a red run ends quickly).
 #   Group TD directory-mode timeouts (spec 17.2): a hang at each external call of the directory route (16.4).
 #            TD1 routing 2A hangs; TD2 the 1A that the routing 2A starts hangs (tree kill reaches it);
@@ -555,7 +555,8 @@ using System.Threading;
 
 public static class Program
 {
-    // Stands in for a taskkill that hangs: it logs its PID and its arguments, then never exits.
+    // Stands in for taskkill. It logs its PID and its arguments. By default it then never exits (T8).
+    // With BS_FAKE_TASKKILL_MODE=fail it exits at once with 1 (T9).
     public static int Main(string[] args)
     {
         string log = Environment.GetEnvironmentVariable("BS_FAKE_TASKKILL_LOG");
@@ -563,6 +564,7 @@ public static class Program
         {
             File.WriteAllText(log, Process.GetCurrentProcess().Id + "\r\n" + string.Join(" ", args) + "\r\n");
         }
+        if (string.Equals(Environment.GetEnvironmentVariable("BS_FAKE_TASKKILL_MODE"), "fail")) return 1;
         Thread.Sleep(Timeout.Infinite);
         return 0;
     }
@@ -815,6 +817,35 @@ try {
     Stop-OurFakeTaskkill $t8Log (Join-Path $binKt "taskkill.exe")
     Check "T" "T8 taskkill hangs in KillTree: exit 75 within the time limit, taskkill called on the proxy, proxy gone, out\protected removed (N-KT)" $t8Ok ("exit " + $r8.Code + ", watchdog killed: " + $r8.Killed + ", " + [math]::Round($h8.Since, 1) + " s after the fake started; taskkill called: " + $tkCalled + "; output " + $r8.Out.Length + " chars")
 
+    # T9: taskkill fails at once (BS_FAKE_TASKKILL_MODE=fail: the fake logs its arguments and exits with 1). KillTree then
+    # calls Kill() on the review 1A proxy, the direct child of bs. Kill() ends only that process, so the ping grandchild
+    # keeps running and keeps bs's output pipes open (a known limit, spec 17.2). The INFO line records whether it was still
+    # alive when bs.exe exited; then the test stops it, as in T8. The proxy never exits by itself, so the "proxy gone"
+    # check depends on the Kill() fallback. Expected: exit 75 within the time limit, proxy gone, out\protected removed (N-T4).
+    $t9Pid = Join-Path $tRoot "t9.pid"
+    $t9Log = Join-Path $tRoot "t9_taskkill.txt"
+    $t9Out = Join-Path $tRoot "t9_out"
+    $env:BS_FAKE_PIDFILE = $t9Pid
+    $env:BS_PROXY_MARKER = "manifest-protected"
+    $env:BS_FAKE_TASKKILL_LOG = $t9Log
+    $env:BS_FAKE_TASKKILL_MODE = "fail"
+    $script:t9GrandAlive = $false
+    $r9 = Invoke-Bounded (Join-Path $binKt "bs.exe") @("protect", $dll8, "--out", $t9Out, "--bin-dir", $binKt, "--obfuscar", $ObfuscarDll) $tWatchdogMs {
+        $f9 = Get-FakeInfo $t9Pid
+        if ($f9) { $script:t9GrandAlive = Test-PingAlive $f9.Grand }
+        Stop-FakeGrandchild $t9Pid
+    }
+    Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_FAKE_TASKKILL_LOG -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_FAKE_TASKKILL_MODE -ErrorAction SilentlyContinue
+    $h9 = Get-HangResult $r9 $t9Pid
+    $tk9Lines = @()
+    if (Test-Path -LiteralPath $t9Log) { $tk9Lines = @(Get-Content -LiteralPath $t9Log -Encoding ASCII) }
+    $tk9Called = ($null -ne $h9.Fake) -and ($tk9Lines.Count -ge 2) -and ($tk9Lines[1] -eq ("/T /F /PID " + $h9.Fake.Pid))
+    $t9Ok = $tk9Called -and (-not $r9.Killed) -and ($r9.Code -eq 75) -and ($h9.Since -le $tLimitSec) -and ($r9.Out -match $t7Rev) -and (-not [bool](Get-Process -Id $h9.Fake.Pid -ErrorAction SilentlyContinue)) -and (-not (Test-Path -LiteralPath (Join-Path $t9Out "protected"))) -and (Test-Path -LiteralPath (Join-Path $t9Out "work\protected\Sample.dll"))
+    Check "T" "T9 taskkill fails at once: KillTree falls back to Kill() on the proxy; exit 75 within the time limit, proxy gone, out\protected removed (N-KT)" $t9Ok ("exit " + $r9.Code + ", watchdog killed: " + $r9.Killed + ", " + [math]::Round($h9.Since, 1) + " s after the fake started; taskkill called: " + $tk9Called + "; output " + $r9.Out.Length + " chars")
+    Write-Output ("INFO  T  T9 ping grandchild still alive when bs.exe exited (Kill() ends only the direct child): " + $(if ($script:t9GrandAlive) { "yes" } else { "no" }))
+
     # ---------- Group TD: timeouts in directory mode (spec 17.2; steps of 16.4) ----------
     # Each case hangs one external call of the directory route. The input is a folder holding the .NET 8 sample.
     $tdIn = Join-Path $tRoot "td_in"
@@ -879,6 +910,7 @@ finally {
     Remove-Item Env:BS_FAKE_PIDFILE -ErrorAction SilentlyContinue
     Remove-Item Env:BS_PROXY_MARKER -ErrorAction SilentlyContinue
     Remove-Item Env:BS_FAKE_TASKKILL_LOG -ErrorAction SilentlyContinue
+    Remove-Item Env:BS_FAKE_TASKKILL_MODE -ErrorAction SilentlyContinue
     Stop-OurFakeTaskkill (Join-Path $tRoot "t8_taskkill.txt") (Join-Path $tRoot "bin_kt\taskkill.exe")
     foreach ($gp in $tGrand) { if (Test-PingAlive $gp) { Stop-Process -Id $gp -Force -ErrorAction SilentlyContinue } }
 }
