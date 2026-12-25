@@ -51,7 +51,7 @@ See the list in `ui_test_complex.ps1` (section comments 1–8). In short: window
 
 ## Not tested (and why)
 
-- **Wheel scrolling**: removed from this test. WSLg wheel delivery was unreliable (see the progress log 2026-11-12), so a wheel check would fail for reasons unrelated to the app.
+- **Wheel scrolling**: removed from this test. WSLg wheel delivery was unreliable, so a wheel check would fail for reasons unrelated to the app.
 - **Rendered row count**: Avalonia 11.0.10's `DataGrid` has no public item count. "rows=" is the count of the collection bound to `ItemsSource`, plus a check that it is the view model's collection. The rendered rows are only visible in the screenshots.
 - Frame rate, DataGrid virtualization internals, complex XAML, the target program's real code.
 - The test shows how this test app behaves; it does not show that the target program passes.

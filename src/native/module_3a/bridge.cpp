@@ -30,7 +30,7 @@ extern "C" int bs3a_write(const uint8_t* buf, size_t len, const bs3a_write_plan_
 
   if (plan->add_kernel32_virtualprotect) {
     // A separate KERNEL32.dll descriptor: appending to an existing descriptor's IAT
-    // corrupts the table (checked experimentally on 2026-11-20, see the progress log).
+    // corrupts the table (checked experimentally on 2026-11-20).
     LIEF::PE::Import& k32 = bin->add_import("KERNEL32.dll");
     k32.add_entry("VirtualProtect");
   }

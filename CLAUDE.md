@@ -12,7 +12,7 @@ This project prefers to wrap established open-source tools rather than write its
 It configures, extends, and glues together established open-source tools — ConfuserEx2 for .NET
 (native side: LIEF and Capstone; Module 3A complete) — and adds Avalonia-specific compatibility rules that existing tools lack.
 Where no suitable existing tool exists, the project may implement its own algorithm
-(decision 2026-11-20; see the progress log).
+(decision 2026-11-20).
 
 **Does:**
 - Download, configure, and invoke ConfuserEx2 as a subprocess
@@ -40,17 +40,17 @@ Where no suitable existing tool exists, the project may implement its own algori
 
 **Decision: Plan A.** Protection stays on Windows. Modules 1A–1C and ConfuserEx2 1.6.0 run on Windows, unchanged. The protected output is then copied to Linux and run there. BinaryShield itself never runs on Linux.
 
-**Precondition (confirmed 2026-11-08):** the target program is an Avalonia program, and it must run on both Windows and Linux. The WPF DLL analyzed on 2026-11-05 is not the target and is void (see the progress log 2026-11-08). Avalonia runs on Linux, so this plan applies again. The target framework is still unverified (see prerequisite 1).
+**Precondition (confirmed 2026-11-08):** the target program is an Avalonia program, and it must run on both Windows and Linux. The WPF DLL analyzed on 2026-11-05 is not the target and is void. Avalonia runs on Linux, so this plan applies again. The target framework is still unverified (see prerequisite 1).
 
 **Why:**
-- ConfuserEx2 keeps its `normal` protection strength for .NET Framework 4.x. For .NET 8, ConfuserEx2 cannot process the assemblies (see the progress log 2026-11-02), so **Obfuscar 3.0 beta is the protection engine for .NET 8 targets**. Its protection set is much thinner (mainly renaming and string hiding), so .NET 8 targets get less protection.
+- ConfuserEx2 keeps its `normal` protection strength for .NET Framework 4.x. For .NET 8, ConfuserEx2 cannot process the assemblies, so **Obfuscar 3.0 beta is the protection engine for .NET 8 targets**. Its protection set is much thinner (mainly renaming and string hiding), so .NET 8 targets get less protection.
 - No porting: 1A–1C stay on .NET Framework 4.x. There is no .NET 8 rewrite. Module 2A (Obfuscar config generator) exists since 2026-11-20, but it only writes the config. bs protect --obfuscar 现在可以一键完成单个 .NET 8 文件保护。2A is not connected to 1C.
 - Protected managed assemblies are IL, so the same DLLs can run on Linux once the runtime matches.
 
 **Not planned:** porting 1A–1C to Linux; protecting native binaries on Linux (the v0.3 LIEF work stays separate).
 
 **Prerequisites not yet verified:**
-1. **Target app target framework.** Our test app targets .NET Framework 4.7, which does not run natively on Linux. It would need Mono, and Avalonia on Mono is untested. If the target program targets .NET 6 or later, ConfuserEx2 1.6.0 cannot protect it: it fails even with no protections (`preset="none"`), with `TypeResolveException` for `System.Runtime 8.0.0.0` (tested 2026-11-02, see the progress log). The root cause is inferred and no workaround was tried. Module 1A reports `targetFramework`; check it on the target program DLL first.
+1. **Target app target framework.** Our test app targets .NET Framework 4.7, which does not run natively on Linux. It would need Mono, and Avalonia on Mono is untested. If the target program targets .NET 6 or later, ConfuserEx2 1.6.0 cannot protect it: it fails even with no protections (`preset="none"`), with `TypeResolveException` for `System.Runtime 8.0.0.0` (tested 2026-11-02). The root cause is inferred and no workaround was tried. Module 1A reports `targetFramework`; check it on the target program DLL first.
 2. **Native libraries must be replaced.** 1C copies Windows natives (for example `libSkiaSharp.dll` in `x64\` and `x86\`) into `protected\`. Those do not load on Linux. The Linux package needs the Linux natives (for example `libSkiaSharp.so`). Native files are not IL, so ConfuserEx2 does not touch them. The package step is not written yet.
 3. **Platform-specific code is not checked.** Windows-only P/Invoke, registry access and backslash paths are not detected by the static checks. They need manual review or a run on Linux.
 
@@ -108,7 +108,7 @@ Details, hashes and download methods: `dependencies.md`.
 
 ### Session startup (mandatory)
 1. Read `CLAUDE.md`
-2. Read `the progress log`
+2. Read `Current Status` (below)
 3. Confirm current module, then begin
 
 ### Per-module order (do not skip any step)
@@ -150,7 +150,7 @@ STEP 8 — Cross-review (DeepSeek and Claude)
   Verify each claim against the code before acting on it
   Fix what is real, then make a second commit if needed
 
-STEP 9 — Update the progress log
+STEP 9 — Update Current Status
   Write: what was completed / what is next / any unresolved issues
 
 STEP 10 — Plain-language decision log
@@ -183,7 +183,7 @@ This is the safety net. If a later module breaks something, this is the rollback
 4. **Locked stack** — never re-evaluate library choices mid-session; they are already decided
 5. **Stuck rule** — 5 failures = stop; do not loop; loops waste tokens without progress
 6. **One module at a time** — complete and commit one module fully before starting the next
-7. **Plain-language summaries** — after each session, write a one-paragraph summary in the progress log so the next session can start without re-reading everything
+7. **Plain-language summaries** — after each session, write a one-paragraph summary in Current Status so the next session can start without re-reading everything
 8. **Cross-review after PASS** — send a compact excerpt (≈5 KB) to DeepSeek and Claude; never paste whole files with deep thinking on (it overflows the other model's context)
 9. **Rollback via git** — if a module is fundamentally wrong, revert to the last commit rather than patching on top
 10. **No unsolicited library additions** — ask before adding any dependency not in dependencies.md
@@ -194,7 +194,7 @@ This is the safety net. If a later module breaks something, this is the rollback
 Copy this, fill in the module name, and send it to Claude Code:
 
 ```
-Read CLAUDE.md and the progress log first.
+Read CLAUDE.md and Current Status first.
 
 Today's task: [MODULE NAME — e.g. "Module 1C — follow-up"]
 
@@ -228,7 +228,7 @@ Explain key decisions in plain language as you go.
 - Not verified: the target program's real code (import additions, stub stack alignment). Accepted limitation: catalog-signed system files are not detected.
 
 **Module 4A — NOT COMPLETE (functional code done; one benchmark item NOT RUN)** — .NET 8 IL virtualization (`module_4a.exe`, C#, AsmResolver.DotNet 6.1.0). Spec `src/dotnet/module_4a/spec.md`. It rewrites the whitelisted methods (`vm.json`, schemaVersion "0.1") into calls to a custom interpreter (`BsVm.Runtime.dll`, net8.0). Runs from `bs.exe` only with `--vm` (default off; spec 2B §18, 2026-12-23). Usage: `USAGE.md` section 16.
-- Commits: `48a2dd3` (STEP 4–6: functional code, benchmark), `d8aa326`, `2e65ede` (spec status), `a372b1e` (progress log).
+- Commits: `48a2dd3` (STEP 4–6: functional code, benchmark), `d8aa326`, `2e65ede` (spec status), `a372b1e`.
 - Benchmark `tests/benchmarks/test_module_4a.ps1 -RunUi`: **53 PASS, 0 FAIL, 1 NOT RUN** (F03 needs the target program, not received). The module is not complete while F03 is NOT RUN, because every test must PASS (STEP 5).
 - D group (2026-12-21): D01–D04 PASS. ComplexDemo passes 23/23 UI checks before and after protecting `RelayCommand` and `CustomerModel` only. These results predate the runtime `<Optimize>` fix; the D group must be re-run on the new runtime (it moves the mouse, so it needs the user's OK).
 - Hot-loop slowdown: about 170–220x (2026-12-20) and about 723x (2026-12-21). The 723x came from an unoptimized runtime build (`BsVm.Runtime.csproj` had no `<Optimize>`). Fixed 2026-12-21: about 160–180x in the hot loop. The rest is interpreter design (about 8–9 ns per IL operation; 32-byte stack slots holding object references, copied on every push and pop). A real fix needs a design decision (not protecting hot-path methods, D6, or a different value representation). The performance threshold (D12) is still empty; the E group is INFO only.
@@ -242,12 +242,12 @@ Explain key decisions in plain language as you go.
 
 **Module 1A D4 (damaged file) — DONE 2026-12-21 (commits `9b637c2`, `a8c2ac5`, and the 2026-12-21 commit that adds the read-race fix and the header-size rule; hash in `git log`):** a damaged managed DLL exits 65 (`isManaged: null`); a native PE exits 0 (`isManaged: false`); an unreadable file exits 66 (also when the file cannot be opened after a failed load). A PE with fewer than 15 data directories, or an optional header that cannot hold all `NumberOfRvaAndSizes` entries, exits 65 (user decision 2026-12-21). Benchmark `tests/benchmarks/test_module_1a.ps1`: all PASS (D4-1 to D4-14, 2026-12-21). The read-race branch (file unreadable between the open check and the read) is not covered by a benchmark; it is checked by reading the code only.
 
-**Real-app verification — PASSED** (`6ce4b71`, see the progress log 2026-11-01):
+**Real-app verification — PASSED** (`6ce4b71`, 2026-11-01):
 - Test app: Avalonia 11.0.10, FluentTheme, .NET Framework 4.7, built with VS 2022 MSBuild (XAML precompiled).
 - Pipeline exit 0; checks a–f PASS; protected exe starts and shows its window.
 - Not yet verified: the target program's real DLL (waiting for the target program); UI interaction (scrolling, clicks, data binding).
 
-**.NET 8 + Avalonia list test — PASSED on Windows (2026-11-12, see the progress log 2026-11-12; `tests/dotnet8_avalonia/`):**
+**.NET 8 + Avalonia list test — PASSED on Windows (2026-11-12; `tests/dotnet8_avalonia/`):**
 - Test app: Avalonia 11.0.10, .NET 8, ListBox with 10,000 items, data binding, button click, wheel scroll.
 - Obfuscar 3.0.0-beta.22 with `SkipNamespace Avalonia*` and `SkipNamespace CompiledAvaloniaXaml*`: all 8 checks pass on both the plain and the protected build (`run_test.ps1`, exit 0).
 - Windows: plain and protected builds both pass 9/9 in the final run (`run_test.ps1`).
@@ -257,7 +257,7 @@ Explain key decisions in plain language as you go.
 **Known open risks**
 - ConfuserEx2 1.6.0 (2022) — maintenance status unknown; its rule syntax was verified against this version only.
 - Protection strength reduced for Avalonia-related code (`ref proxy` and `resources` removed; `CompiledAvaloniaXaml` excluded).
-- TOCTOU window between CLI verification and execution (accepted; see the progress log).
+- TOCTOU window between CLI verification and execution (accepted).
 - Timeout and process-tree kill: tested for single-file 1A, 2A and Obfuscar (group T) and for each external call in directory mode (group TD, 2026-12-23). A hung taskkill in KillTree is tested (T8, N-KT: the wait is bounded by DrainTimeoutMs; taskkill is not killed). Not tested by the benchmark: the default 10-minute timeout (one-off run only). 1C timeouts map to exit 75 (N-T5; T10). The `Kill()` fallback when taskkill fails at once is tested (T9); after it, the proxy's ping grandchild keeps running (known limit, N-KT; T9 records it as INFO). A review timeout (exit 75) removes `out\protected` and keeps `out\work` (N-T4, 2026-12-23; spec 17.2). Known limits kept by decision (N-KT, 2026-12-23; spec 17.2; they appear only after a timeout, when the process tree is not fully stopped or an output file is locked): after a taskkill timeout, grandchildren may outlive bs and `out\protected` may be removed while they still run; a failed `RemoveProtected` only prints a WARN (exit 75 either way); a hung taskkill keeps bs's inherited output handle open, so a caller that reads to EOF waits for it. Every tool that cannot start maps to exit 75 (N-T6, 2026-12-24; X1–X12, XV1–XV3, T11, TD7, V12, V13; the 2A-internal 1A start failure stays 70, D2). A review 1A that really exits with -1 is a review FAIL (exit 3; X6, X11, V13). Fixed (N-SENT, 2026-12-24): the sentinels are `long` values outside the int range, so a child exit code of 0x80000000 or 0x80000001 is an ordinary exit code (review 1A: exit 3; analyze 1A and 1C: exit 70; tests X13–X15, W2).
 - Linux deployment: target runtime and native libraries unverified (see Linux Deployment Plan).
 - ConfuserEx2 1.6.0 cannot process .NET 8 assemblies (tested 2026-11-02). The current toolchain (ConfuserEx2 + 1A–1C) is limited to .NET Framework 4.x.
@@ -271,7 +271,7 @@ Explain key decisions in plain language as you go.
 - Module 4A: only whitelisted methods are protected; unselected methods keep plaintext IL. The first version refuses `ref`, `async`, iterator and generic method bodies (spec §1, §7). String XOR only defeats static search.
 - Module 4A: hot-loop slowdown about 160–180x after the 2026-12-21 runtime fix (was about 723x). The rest is interpreter design; a further fix needs a design decision (D6 or value representation). No performance threshold (D12 empty).
 - Module 4A: not verified on the target program; coverage not measured.
-- Obfuscar + System.Text.Json (2026-12-24, progress 续 45 and 续 46): under HidePrivateApi, a non-public type is affected in two ways. (1) Its constructor parameter names are cleared, so System.Text.Json throws NotSupportedException on a non-public type with a parameterized constructor. (2) The public properties of a non-public type lose their public accessors, so System.Text.Json writes `{}` with no exception (silent data loss), whatever the constructors (benchmark B and a probe, 2026-12-24). Public types are not affected. HidePrivateApi=false avoids (2) in the probe, but it weakens protection and is not decided. Client-side workarounds tested: a source-generated JsonSerializerContext (only in 续 45), or `[Obfuscation(Exclude = true)]` on the type (tested again 2026-12-24). No rule change is decided; whether the target program is affected is unknown until its files arrive. `ctor_param_check` (see Current Status) lists the non-public types that may be affected; it cannot tell whether the target program uses them.
+- Obfuscar + System.Text.Json (2026-12-24): under HidePrivateApi, a non-public type is affected in two ways. (1) Its constructor parameter names are cleared, so System.Text.Json throws NotSupportedException on a non-public type with a parameterized constructor. (2) The public properties of a non-public type lose their public accessors, so System.Text.Json writes `{}` with no exception (silent data loss), whatever the constructors (benchmark B and a probe, 2026-12-24). Public types are not affected. HidePrivateApi=false avoids (2) in the probe, but it weakens protection and is not decided. Client-side workarounds tested: a source-generated JsonSerializerContext (tested in one round only), or `[Obfuscation(Exclude = true)]` on the type (tested again 2026-12-24). No rule change is decided; whether the target program is affected is unknown until its files arrive. `ctor_param_check` (see Current Status) lists the non-public types that may be affected; it cannot tell whether the target program uses them.
 - Module 4A: Claude (Opus) cross-review not done (STEP 8).
 
 **Next task:**
@@ -286,7 +286,7 @@ W6. Report phase-1 completion only after the user confirms the scope. The test a
 **Non-waiting open items:**
 0. `bs.exe protect` accepts a directory (Module 2B; v1 implemented 2026-12-21; spec `src/dotnet/module_2b/spec.md` section 16). Directory benchmark `tests/benchmarks/test_module_2b_dir.ps1 -RunUi` (2026-12-22, exit 0): DR 11/11, DA 18/18, DX 4/4, DK 3/3, DB 4/4, DS 3/3, DF 2/2, DV 15/15 PASS (UI run of the bs.exe output: plain 10/10, protected 10/10). `ui_test.ps1` changed 2026-12-22: in both modes it brings the window to the front and checks the click and wheel points; it sends no input if ListDemo is not in front or a point is over another window. After that change, `run_test.ps1` (Windows) and `run_linux_test.ps1` (WSL2 + WSLg) were re-run on 2026-12-22: both exit 0; plain 10/10 and protected 10/10 on both. The Linux plain run needed one wheel re-send round (5/5 after it); the protected run needed none. `run_test.ps1` uses the wildcard rule `Avalonia*`; the shipped regex rule is covered by the UI run of `test_module_2b_dir.ps1 -RunUi` above. Single-file benchmark `test_module_2b.ps1` (exit 0): R 19/19, E 13/13, F 10/10. Committed locally 2026-12-22 (branch module-2b-decisions-2026-12-21, merged into main). Decided and implemented 2026-12-21: D4 (spec 16.9) — 1A exits 65 for a corrupt DLL (spec 1A section 10); `out\work` is deleted after success unless `--keep-work`; `*.pdb` is not copied to output (spec 16.13). Without directory input, a target run directory is protected only in its main DLL (see 2B section 16.1). 2A directory mode is done (see Module 2A above).
 0a. Module 2A directory mode: DeepSeek review done (2026-12-20; exit-code issue fixed in `25c4e0b`). Manifest mode: DeepSeek review done, four findings handled (`4793a36`). Claude (Opus) review dropped (see Decided below).
-0b. Module 2B (`bs.exe`): single-file mode complete 2026-11-20 (benchmarks re-run 2026-12-21: R 19/19, E 13/13, F 10/10); directory mode: see Current Status; `deploy.ps1` assembles `dist\` (also builds `ctor_param_check.exe` since 2026-12-24; rebuilt 2026-12-24 after N-SENT; `dist\bs.exe` SHA256 C877BE49… at that build. The SHA changes with every build because csc output is not byte-reproducible (2026-12-24: two builds of the same source gave different bytes); the deploy after the ctor_param_check change gave 15D90772…, and `dist\deploy-manifest.txt` lists the current hashes; re-run 2026-12-24: single R 19, E 13, F 10, T 12, TD 7, X 15, W 2 PASS (after the test fix; the first run had X13 and W2 failing, see progress 续 42); VM V 13/13, CV 5/5, XV 3/3 PASS; self-contained S 9/9 PASS; directory DR 11, DA 18, DX 4, DK 3, DB 4, DS 3, DF 2, DV 13 PASS (DV UI NOT RUN, exit 4 expected); earlier: N-T6 build 2026-12-24, SHA256 4F940300…; rebuilt 2026-12-23 after N-T5; SHA256 8CF72D74…; re-run 2026-12-23: single R 19, E 13, F 10, T 12, TD 7 PASS; VM V 12/12, CV 5/5 PASS; self-contained S 5/5 PASS; directory DR 11, DA 18, DX 4, DK 3, DB 4, DS 3, DF 2, DV 13 PASS (UI run not repeated, exit 4 as expected); earlier, before N-T5 (SHA 343A6868…): single T 10, TD 6; directory DV UI run PASS with `-RunUi` (15/15; UI plain 10/10, protected 10/10)).
+0b. Module 2B (`bs.exe`): single-file mode complete 2026-11-20 (benchmarks re-run 2026-12-21: R 19/19, E 13/13, F 10/10); directory mode: see Current Status; `deploy.ps1` assembles `dist\` (also builds `ctor_param_check.exe` since 2026-12-24; rebuilt 2026-12-24 after N-SENT; `dist\bs.exe` SHA256 C877BE49… at that build. The SHA changes with every build because csc output is not byte-reproducible (2026-12-24: two builds of the same source gave different bytes); the deploy after the ctor_param_check change gave 15D90772…, and `dist\deploy-manifest.txt` lists the current hashes; re-run 2026-12-24: single R 19, E 13, F 10, T 12, TD 7, X 15, W 2 PASS (after the test fix; the first run had X13 and W2 failing); VM V 13/13, CV 5/5, XV 3/3 PASS; self-contained S 9/9 PASS; directory DR 11, DA 18, DX 4, DK 3, DB 4, DS 3, DF 2, DV 13 PASS (DV UI NOT RUN, exit 4 expected); earlier: N-T6 build 2026-12-24, SHA256 4F940300…; rebuilt 2026-12-23 after N-T5; SHA256 8CF72D74…; re-run 2026-12-23: single R 19, E 13, F 10, T 12, TD 7 PASS; VM V 12/12, CV 5/5 PASS; self-contained S 5/5 PASS; directory DR 11, DA 18, DX 4, DK 3, DB 4, DS 3, DF 2, DV 13 PASS (UI run not repeated, exit 4 as expected); earlier, before N-T5 (SHA 343A6868…): single T 10, TD 6; directory DV UI run PASS with `-RunUi` (15/15; UI plain 10/10, protected 10/10)).
 
 **Linux test of the test app: PASSED on WSLg (2026-12-21).** `tests/dotnet8_avalonia/run_linux_test.ps1`: plain 9/9, protected 9/9. The wheel-notch loss is worked around by re-sending missing notches (logged); its root cause is not found. Native Linux is not tested.
 **Decided 2026-12-21:** Claude (Opus) cross-review (STEP 8) is dropped for now, because Opus is blocked by its safety filter. DeepSeek reviews are done for 2A (both modes) and 4A. Reopen only if the user asks.
