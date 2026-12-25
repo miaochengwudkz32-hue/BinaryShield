@@ -545,7 +545,6 @@ dist\ctor_param_check.exe .\protected --out .\cpc-report.txt
 ## 18. 相关文件
 
 - `src/dotnet/module_1a/spec.md`、`src/dotnet/module_1b/spec.md`、`src/dotnet/module_1c/spec.md`：各模块的规格与决定点。
-- `the progress log`：开发记录与实测发现。
 - `dependencies.md`：依赖清单与校验值。
 - `src/dotnet/module_2b/spec.md`、`src/native/module_3a/spec.md`、`src/dotnet/module_4a/spec.md`：`bs.exe`、3A、4A 的规格与决定点。规格面向开发者，不是使用说明。
 - `src/dotnet/ctor_param_check/spec.md`：只读检查工具的规格（用法见第 17 节）。
