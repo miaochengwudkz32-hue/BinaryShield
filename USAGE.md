@@ -467,10 +467,84 @@ module_4a.exe "C:\path\to\YourApp.dll" "C:\path\to\vm.json" "C:\path\to\output" 
 
 **2026-12-23 更新**：新增“每条规则都必须匹配”的检查（拼错的条目 → 65，测试 A19）。不带 `-RunUi` 的基准：PASS 50，FAIL 0，NOT RUN 5（D01–D04 需要 `-RunUi`，F03 需要目标程序），INFO 2。
 
-## 17. 相关文件
+## 17. 只读检查：ctor_param_check
+
+**它做什么**：读取 .NET 程序集的元数据，列出“非公开”类型中、可能被 System.Text.Json（STJ）等序列化库受影响的类型。它只写报告，不修改输入文件，不运行输入里的代码，也不改变保护。它不属于 `bs.exe` 的流程，`bs.exe` 不调用它。
+
+**为什么需要**：Obfuscar 的 `HidePrivateApi` 会隐藏非公开类型的成员。STJ 遇到这些类型可能出现两种问题：
+
+- 非公开类型有带参数的构造函数：参数名被清除，STJ 抛出 `NotSupportedException`（会报错，容易发现）。
+- 非公开类型有公开属性：属性的公开访问器被清除，STJ 把对象写成 `{}`，不报错（数据静默丢失，较难发现）。
+
+公开类型不受这两点影响。以上结论是在测试程序上验证的；目标程序尚未检查。
+
+**构建**：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy.ps1
+```
+
+`deploy.ps1` 会生成 `dist\ctor_param_check.exe`，并把 `dnlib.dll` 放在同一目录。只想单独构建它时，运行 `src\dotnet\ctor_param_check\build.ps1`（输出在源码目录，不入库）。
+
+**用法**：
+
+```powershell
+dist\ctor_param_check.exe <DLL 或文件夹> [--out <报告文件>]
+```
+
+- 不加 `--out`：报告打印到屏幕（标准输出）。
+- 加 `--out`：写入 UTF-8 文本文件（无 BOM）。报告文件不能放在输入文件夹里；它的上级文件夹必须已存在（工具不会替你创建文件夹）。
+- 输入是文件夹时：只看该文件夹第一层的 `.dll`（不进子文件夹），按文件名排序。不是托管 .NET 程序集的文件会被跳过，报告和标准错误里各写一行 WARN。
+
+示例：
+
+```powershell
+dist\ctor_param_check.exe .\protected --out .\cpc-report.txt
+```
+
+**退出码**
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 完成，报告已输出（列出的类型不一定会出问题） |
+| 64 | 用法错误，或报告文件位置不允许（例如 `--out` 指向输入文件夹之内，或指向已存在的文件夹） |
+| 65 | 单个输入不是可读的托管 .NET 程序集；文件夹里没有可检查的程序集 |
+| 66 | 输入不存在或无法读取 |
+| 70 | 内部错误；或检查期间输入文件被改动（结果作废） |
+| 73 | 无法写出报告文件（例如上级文件夹不存在，或写入失败） |
+
+**读报告**
+
+报告按文件分段。每段开头是文件名、SHA256、目标框架，以及“目录模式下 bs.exe 会保护：是/否”。
+
+- `[高]`：非公开类型，并且有带参数的构造函数，或有公开属性。先看这一部分。每条列出构造函数签名、保护前的参数名，以及公开属性名。
+- `[低]`：类型本身是公开的，但有带参数的构造函数，而它既不是 public 也不是 protected。参数名会被清空，但只有构造函数带 `[JsonConstructor]` 等特殊标记时才可能出问题。这一结论只有几个测试样例支持，且只测了 STJ。
+- `跳过（不列出）`：编译器生成的类型、委托，以及 Avalonia 规则（与 2A 的 `SkipNamespace` 相同）跳过的类型数量。
+- `汇总` 和 `结论`：报告最后两行。结论原文是：列出的类型可能受影响；是否真的出问题，要看目标程序是否真的用 STJ 等库序列化它们。
+
+**[高] 类型怎么处理**
+
+先确认目标程序是否真的用 STJ 或类似的库去序列化这些类型。如果确实要用，下面两种做法在测试程序上验证过（目标程序未验证）：
+
+- 在类型上加 `[Obfuscation(Exclude = true)]`，让 Obfuscar 不处理这个类型。
+- 为 STJ 使用源生成的 `JsonSerializerContext`（需要改代码）。
+
+本工具不改保护规则，也不替你选做法。
+
+**限制**
+
+- 只读元数据，不运行程序，所以不知道目标程序是否真的序列化这些类型。
+- 只检查 `HidePrivateApi` 带来的影响，只测了 STJ；不检查其他库，也不检查其他混淆设置。
+- 原生 DLL 不是托管程序集，单个输入时返回 65，文件夹模式下跳过。
+- 结果只对检查时的文件有效；检查期间文件被改动时返回 70。
+
+**已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 76/76 PASS（2026-12-24）。规格见 `src/dotnet/ctor_param_check/spec.md`。
+
+## 18. 相关文件
 
 - `src/dotnet/module_1a/spec.md`、`src/dotnet/module_1b/spec.md`、`src/dotnet/module_1c/spec.md`：各模块的规格与决定点。
 - `the progress log`：开发记录与实测发现。
 - `dependencies.md`：依赖清单与校验值。
 - `src/dotnet/module_2b/spec.md`、`src/native/module_3a/spec.md`、`src/dotnet/module_4a/spec.md`：`bs.exe`、3A、4A 的规格与决定点。规格面向开发者，不是使用说明。
+- `src/dotnet/ctor_param_check/spec.md`：只读检查工具的规格（用法见第 17 节）。
 - `tests/benchmarks/`：各模块的验收脚本（`powershell -ExecutionPolicy Bypass -File <脚本> -Confuser <路径>`）。

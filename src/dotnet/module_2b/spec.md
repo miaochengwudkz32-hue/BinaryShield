@@ -210,7 +210,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 
 ## 14. 不在本模块范围
 
-- 原生程序（3A/3B/3C）。
+- 原生程序（3A/3B/3C）。`bs.exe` 对原生 PE 返回 65；原生 PE 由 `module_3a.exe` 单独处理。决定（2026-12-24，用户委托）：不把 3A 接入 `bs.exe`；v1.0 的“所有目标”指 .NET 程序。目标程序若有自己的原生 PE，再重新评估（CLAUDE.md 的 W3）。
 - Linux 打包与运行。
 - 目标程序的测试。
 - Obfuscar 的 `SkipType`、`SkipMethod` 等细粒度规则。

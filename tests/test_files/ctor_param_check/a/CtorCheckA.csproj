@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ctor_param_check 基准：A 组的输入程序集（net8.0 库，只包含 Types.cs）。
+       基准会把整个 ctor_param_check 文件夹复制到临时目录后再编译，不会在仓库里生成 bin/obj。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>CtorCheckA</AssemblyName>
+    <OutputType>Library</OutputType>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>
