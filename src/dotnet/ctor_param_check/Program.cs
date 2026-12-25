@@ -1,5 +1,5 @@
 ﻿// ctor_param_check：只读检查 .NET 程序集中"非公开"类型的带参数构造函数和公开属性。
-// 规格：src\dotnet\ctor_param_check\spec.md（修订 1）。依赖：dnlib 4.5.0（与 module_1a 相同，见 build.ps1）。
+// 规格：src\dotnet\ctor_param_check\spec.md（修订 4，见第 15 节）。依赖：dnlib 4.5.0（与 module_1a 相同，见 build.ps1）。
 // 输入文件读入内存后用 dnlib 解析元数据；不加载、不执行输入程序集；不修改输入。
 // 退出码：0 完成；64 用法错误；65 不是可读的托管 .NET 程序集；66 无法读取；70 内部错误；73 无法写出报告。
 using System;
@@ -21,13 +21,16 @@ internal static class Program
     private const int ExitWriteFailed = 73;
 
     private const string Title = "ctor_param_check 报告（只读：没有修改输入，没有运行输入中的代码；只提示，不改保护）";
-    private const string HighHeader = "[高] 非公开；有带参数的构造函数（保护后 STJ 可能抛异常）或有公开属性（保护后 STJ 可能输出 {}，不报错）";
-    private const string LowHeader = "[低] 公开类型，但带参数的构造函数不是 public 也不是 protected";
+    private const string HighHeader = "[高] 非公开；有带参数的构造函数（保护后 STJ 可能抛异常）或有公开属性（含继承的；保护后 STJ 可能输出 {}，不报错）";
+    private const string LowHeader = "[低] 公开类型，但带参数的构造函数不是 public、protected 也不是 protected internal";
     private const string Conclusion = "结论: 列出的类型可能受影响。是否真的出问题，要看目标程序是否真的用 STJ 等库序列化它们。";
     private const string AbstractNote = "备注: 抽象类型通常不直接创建，风险可能较低";
     private const string EmptyName = "（空）";
     private const string NoTarget = "（未标注）";
     private const string AvaloniaRule = @"^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z";
+    private const string AvaloniaAssemblyPrefix = "Avalonia";
+    private const string AvaloniaHint = "提示: 本程序集引用了 Avalonia。Avalonia 的数据绑定可能用反射读取公开属性；本工具不读取 XAML，无法判断哪些类型被绑定。上面列出的非公开类型若被绑定，同样可能受影响（未测）。";
+    private static readonly Regex AvaloniaNamespace = new Regex(AvaloniaRule);
     private const string AnonymousPrefix = "<>f__AnonymousType";
     private const string Net8Prefix = ".NETCoreApp,Version=v8.";
     private const string TargetFrameworkAttribute = "System.Runtime.Versioning.TargetFrameworkAttribute";
@@ -99,7 +102,18 @@ internal static class Program
         else
         {
             // 只看第一层的 .dll（spec 3）；按文件名排序，保证报告顺序固定
-            string[] files = Directory.GetFiles(input, "*", SearchOption.TopDirectoryOnly)
+            string[] all;
+            try
+            {
+                all = Directory.GetFiles(input, "*", SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception e)
+            {
+                // D7（spec 15.6 (a)）：文件夹无法列出 → 66，不写报告
+                Err("无法读取文件夹（" + e.GetType().Name + "）");
+                return ExitUnreadable;
+            }
+            string[] files = all
                 .Where(f => string.Equals(Path.GetExtension(f), ".dll", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal)
                 .ToArray();
@@ -125,7 +139,16 @@ internal static class Program
         string text = report.ToString();
         if (outFull == null)
         {
-            WriteAll(Console.OpenStandardOutput(), text);
+            // D7（spec 15.6 (a')）：标准输出写不出去（如管道已关闭）→ 73
+            try
+            {
+                WriteAll(Console.OpenStandardOutput(), text);
+            }
+            catch (Exception)
+            {
+                Err("无法写出报告");
+                return ExitWriteFailed;
+            }
             return ExitOk;
         }
         try
@@ -239,6 +262,11 @@ internal static class Program
             if (mod.Assembly == null) throw new BadImageFormatException("没有程序集清单");
             var model = new ModelData();
             model.TargetFramework = TargetFrameworkOf(mod.Assembly);
+            // D5（spec 15.5）：引用了名字以 Avalonia 开头的程序集（只看引用的名字，不加载它）
+            foreach (AssemblyRef ar in mod.GetAssemblyRefs())
+            {
+                if (Str(ar.Name).StartsWith(AvaloniaAssemblyPrefix, StringComparison.Ordinal)) model.ReferencesAvalonia = true;
+            }
             foreach (TypeDef t in mod.GetTypes()) model.Types.Add(ReadType(t));
             return model;
         }
@@ -271,6 +299,8 @@ internal static class Program
         if (!row.ObfPublic && IsPublicLike(t.Attributes)) row.Visibility += "；外层类型非公开";
         row.IsDelegate = t.BaseType != null && t.BaseType.FullName == DelegateBase;
         row.IsAbstract = (t.Attributes & TypeAttributes.Abstract) != 0;
+        // D1（spec 15.1）：接口不列出，计入"接口"计数
+        row.IsInterface = (t.Attributes & TypeAttributes.ClassSemanticsMask) == TypeAttributes.Interface;
 
         // 带参数的实例构造函数（.ctor；不含 .cctor）
         foreach (MethodDef m in t.Methods)
@@ -278,7 +308,8 @@ internal static class Program
             if (Str(m.Name) != ".ctor") continue;
             if (m.MethodSig.Params.Count == 0) continue;
             var ctor = new CtorRow();
-            ctor.PublicOrFamily = IsPublicOrFamily(m.Attributes);
+            ctor.PublicLike = IsCtorPublicLike(m.Attributes);
+            ctor.Access = MemberAccessLabel(m.Attributes);
             for (int i = 0; i < m.MethodSig.Params.Count; i++) ctor.Types.Add(RenderType(m.MethodSig.Params[i]));
             // 参数名：去掉隐含的 this 和返回值（spec 5.3）
             foreach (Parameter prm in m.Parameters)
@@ -292,10 +323,10 @@ internal static class Program
         // 公开实例属性（spec 5.2）：声明在本类型上；不是 static；不是索引器；get 或 set 之一是 public
         foreach (PropertyDef prop in t.Properties)
         {
-            if (prop.PropertySig != null && prop.PropertySig.Params.Count > 0) continue;
-            if (IsStaticAccessor(prop.GetMethod) || IsStaticAccessor(prop.SetMethod)) continue;
-            if (IsPublicAccessor(prop.GetMethod) || IsPublicAccessor(prop.SetMethod)) row.PublicProps.Add(Str(prop.Name));
+            if (IsPublicInstanceProperty(prop)) row.PublicProps.Add(Str(prop.Name));
         }
+        // 继承的公开属性（D4 规则 2，spec 15.4）：只对声明为非公开的类型计算
+        row.Inherited.AddRange(ReadInherited(t));
         return row;
     }
 
@@ -306,15 +337,15 @@ internal static class Program
         var low = new List<TypeRow>();
         int generated = 0;
         int delegates = 0;
+        int interfaces = 0;
         int avalonia = 0;
-        var avaloniaRule = new Regex(AvaloniaRule);
 
         foreach (TypeRow t in model.Types)
         {
-            // 第一道筛选（spec 5.1）：既没有带参数的构造函数，也没有公开实例属性 → 不检查，不计数
-            if (t.ParamCtors.Count == 0 && t.PublicProps.Count == 0) continue;
+            // 第一道筛选（spec 5.1，15.8）：没有带参数的构造函数，没有公开实例属性，也没有继承的公开属性 → 不检查，不计数
+            if (t.ParamCtors.Count == 0 && t.PublicProps.Count == 0 && t.Inherited.Count == 0) continue;
 
-            // 先排除（spec 5.2）：编译器生成（匿名类型除外）、委托、Avalonia 规则
+            // 先排除（spec 5.2）：编译器生成（匿名类型除外）、委托、接口（D1）、Avalonia 规则
             if (t.Name.StartsWith("<", StringComparison.Ordinal) && !t.Name.StartsWith(AnonymousPrefix, StringComparison.Ordinal))
             {
                 generated++;
@@ -325,7 +356,13 @@ internal static class Program
                 delegates++;
                 continue;
             }
-            if (avaloniaRule.IsMatch(t.OuterNamespace))
+            // D1（spec 15.1）：接口不列出（它本身不会被创建）；实现它的类照常检查
+            if (t.IsInterface)
+            {
+                interfaces++;
+                continue;
+            }
+            if (AvaloniaNamespace.IsMatch(t.OuterNamespace))
             {
                 avalonia++;
                 continue;
@@ -336,7 +373,7 @@ internal static class Program
             {
                 high.Add(t);
             }
-            else if (t.ParamCtors.Any(c => !c.PublicOrFamily))
+            else if (t.ParamCtors.Any(c => !c.PublicLike))
             {
                 low.Add(t);
             }
@@ -352,6 +389,8 @@ internal static class Program
         sb.Append("== " + fileName + " ==" + NL);
         sb.Append("SHA256: " + sha + NL);
         sb.Append("目标框架: " + (target ?? NoTarget) + NL);
+        // D5（spec 15.5）：引用了 Avalonia* 程序集，且本 DLL 的文件名不以 Avalonia 开头（按文件名判断）
+        if (model.ReferencesAvalonia && !fileName.StartsWith(AvaloniaAssemblyPrefix, StringComparison.Ordinal)) sb.Append(AvaloniaHint + NL);
         sb.Append("目录模式下 bs.exe 会保护: " + (protect ? "是" : "否") + NL);
         sb.Append(NL);
 
@@ -365,7 +404,7 @@ internal static class Program
         for (int i = 0; i < low.Count; i++) AppendItem(sb, i + 1, low[i], false);
         sb.Append(NL);
 
-        sb.Append("跳过（不列出）: 编译器生成 " + generated + " 个；委托 " + delegates + " 个；Avalonia 规则跳过 " + avalonia + " 个" + NL);
+        sb.Append("跳过（不列出）: 编译器生成 " + generated + " 个；委托 " + delegates + " 个；接口 " + interfaces + " 个；Avalonia 规则跳过 " + avalonia + " 个" + NL);
         sb.Append("汇总: 高 " + high.Count + "，低 " + low.Count + NL);
         sb.Append(Conclusion + NL);
         sb.Append(NL);
@@ -378,6 +417,11 @@ internal static class Program
         foreach (CtorRow c in t.ParamCtors) sb.Append("     " + CtorText(c) + NL);
         // 公开属性只写在高组（低组的类型是公开的，属性不受影响）
         if (isHigh && t.PublicProps.Count > 0) sb.Append("     公开属性: " + string.Join(", ", t.PublicProps) + NL);
+        // 继承的公开属性（D4 规则 2，spec 15.4）：每个声明类型一行；只写在高组
+        if (isHigh)
+        {
+            foreach (InheritedRow r in t.Inherited) sb.Append("     继承的公开属性（声明在 " + r.Declaring + " 上）: " + string.Join(", ", r.Props) + NL);
+        }
         if (t.IsAbstract) sb.Append("     " + AbstractNote + NL);
     }
 
@@ -391,7 +435,8 @@ internal static class Program
             parts.Add(c.Types[i] + " " + n);
             names.Add(n);
         }
-        return ".ctor(" + string.Join(", ", parts) + ")  参数名（保护前）: " + string.Join(", ", names);
+        // D8（spec 15.2）：方括号里是构造函数自己声明的访问级别
+        return ".ctor(" + string.Join(", ", parts) + ") [" + c.Access + "]  参数名（保护前）: " + string.Join(", ", names);
     }
 
     private static string VisibilityLabel(TypeAttributes attrs)
@@ -414,7 +459,7 @@ internal static class Program
         }
     }
 
-    // Obfuscar 视为公开：类型本身和所有外层类型都是 public 或 protected（spec 5.2）
+    // Obfuscar 视为公开：类型本身和所有外层类型都是 public、protected 或 protected internal（spec 5.2，D10）
     private static bool IsObfPublic(TypeDef t)
     {
         for (TypeDef x = t; x != null; x = x.DeclaringType)
@@ -424,17 +469,48 @@ internal static class Program
         return true;
     }
 
-    // 类型自身的可见性是 public 或 protected（不看外层）
+    // 类型自身的可见性是 public、protected 或 protected internal（不看外层）。D10：protected internal 按公开处理（spec 15.11）
     private static bool IsPublicLike(TypeAttributes attrs)
     {
         TypeAttributes v = attrs & TypeAttributes.VisibilityMask;
-        return v == TypeAttributes.Public || v == TypeAttributes.NestedPublic || v == TypeAttributes.NestedFamily;
+        return v == TypeAttributes.Public || v == TypeAttributes.NestedPublic || v == TypeAttributes.NestedFamily || v == TypeAttributes.NestedFamORAssem;
     }
 
-    private static bool IsPublicOrFamily(MethodAttributes attrs)
+    // 声明为非公开：internal、private protected 或 private（spec 15.4 规则 2 的派生类和基类）
+    private static bool IsNonPublicDeclared(TypeAttributes attrs)
+    {
+        TypeAttributes v = attrs & TypeAttributes.VisibilityMask;
+        return v == TypeAttributes.NotPublic || v == TypeAttributes.NestedAssembly || v == TypeAttributes.NestedPrivate || v == TypeAttributes.NestedFamANDAssem;
+    }
+
+    // 构造函数是否按公开处理（低组的判断）：public、protected 或 protected internal（D10）
+    private static bool IsCtorPublicLike(MethodAttributes attrs)
     {
         MethodAttributes access = attrs & MethodAttributes.MemberAccessMask;
-        return access == MethodAttributes.Public || access == MethodAttributes.Family;
+        return access == MethodAttributes.Public || access == MethodAttributes.Family || access == MethodAttributes.FamORAssem;
+    }
+
+    // D8：构造函数自己声明的访问级别（写在方括号里）
+    private static string MemberAccessLabel(MethodAttributes attrs)
+    {
+        switch (attrs & MethodAttributes.MemberAccessMask)
+        {
+            case MethodAttributes.Public: return "public";
+            case MethodAttributes.Family: return "protected";
+            case MethodAttributes.FamORAssem: return "protected internal";
+            case MethodAttributes.FamANDAssem: return "private protected";
+            case MethodAttributes.Assembly: return "internal";
+            case MethodAttributes.Private: return "private";
+            default: return "其它";
+        }
+    }
+
+    // 最外层类型（嵌套类型的命名空间取它的命名空间，与 1A 第 11 节相同）
+    private static TypeDef OuterOf(TypeDef t)
+    {
+        TypeDef o = t;
+        while (o.DeclaringType != null) o = o.DeclaringType;
+        return o;
     }
 
     private static bool IsPublicAccessor(MethodDef m)
@@ -445,6 +521,56 @@ internal static class Program
     private static bool IsStaticAccessor(MethodDef m)
     {
         return m != null && (m.Attributes & MethodAttributes.Static) != 0;
+    }
+
+    // 公开实例属性（spec 5.2）：不是索引器；不是 static；get 或 set 之一是 public
+    private static bool IsPublicInstanceProperty(PropertyDef prop)
+    {
+        if (prop.PropertySig != null && prop.PropertySig.Params.Count > 0) return false;
+        if (IsStaticAccessor(prop.GetMethod) || IsStaticAccessor(prop.SetMethod)) return false;
+        return IsPublicAccessor(prop.GetMethod) || IsPublicAccessor(prop.SetMethod);
+    }
+
+    // 直接基类，只在本 DLL 里时返回（TypeDef；泛型实例取它的泛型定义）。其它情况返回 null：不解析其它程序集（spec 15.4 规则 5）。
+    private static TypeDef BaseTypeDefOf(TypeDef t)
+    {
+        ITypeDefOrRef b = t.BaseType;
+        TypeSpec spec = b as TypeSpec;
+        if (spec != null)
+        {
+            GenericInstSig gi = spec.TypeSig as GenericInstSig;
+            b = (gi == null || gi.GenericType == null) ? null : gi.GenericType.TypeDefOrRef;
+        }
+        return b as TypeDef;
+    }
+
+    // D4 规则 2（spec 15.4，2026-12-25 确认）：非公开派生类（声明为 internal、private protected 或 private）继承的公开实例属性，
+    // 且这些属性声明在非公开基类上。只读本 DLL 的元数据：
+    // - 基类不在本 DLL 里 → 停止（规则 5）；
+    // - 基类在 Avalonia 规则的命名空间里 → 它的属性不计，继续往上找（规则 4）；
+    // - 派生类或较近的类声明了同名属性（override 或 new）→ 不计，以较近的声明为准（规则 6）。
+    private static List<InheritedRow> ReadInherited(TypeDef t)
+    {
+        var result = new List<InheritedRow>();
+        if (!IsNonPublicDeclared(t.Attributes)) return result;
+
+        var shadow = new HashSet<string>(StringComparer.Ordinal);
+        foreach (PropertyDef p in t.Properties) shadow.Add(Str(p.Name));
+        var seen = new HashSet<TypeDef> { t };
+        TypeDef cur = BaseTypeDefOf(t);
+        while (cur != null && seen.Add(cur))
+        {
+            bool counted = IsNonPublicDeclared(cur.Attributes) && !AvaloniaNamespace.IsMatch(Str(OuterOf(cur).Namespace));
+            var names = new List<string>();
+            foreach (PropertyDef p in cur.Properties)
+            {
+                if (counted && !shadow.Contains(Str(p.Name)) && IsPublicInstanceProperty(p)) names.Add(Str(p.Name));
+            }
+            if (names.Count > 0) result.Add(new InheritedRow { Declaring = cur.FullName, Props = names });
+            foreach (PropertyDef p in cur.Properties) shadow.Add(Str(p.Name));
+            cur = BaseTypeDefOf(cur);
+        }
+        return result;
     }
 
     private static string RenderType(TypeSig s)
@@ -502,11 +628,18 @@ internal static class Program
         return value == null ? "" : value.ToString();
     }
 
+    // 错误输出写不出去（如已被关闭）时什么也不做；退出码仍由调用方决定（D7，spec 15.6 (a'')）
     private static void Err(string message)
     {
-        using (Stream s = Console.OpenStandardError())
+        try
         {
-            WriteAll(s, message + NL);
+            using (Stream s = Console.OpenStandardError())
+            {
+                WriteAll(s, message + NL);
+            }
+        }
+        catch (Exception)
+        {
         }
     }
 
@@ -520,6 +653,7 @@ internal static class Program
     private sealed class ModelData
     {
         public string TargetFramework;
+        public bool ReferencesAvalonia;
         public readonly List<TypeRow> Types = new List<TypeRow>();
     }
 
@@ -531,15 +665,26 @@ internal static class Program
         public string Visibility;
         public bool ObfPublic;
         public bool IsDelegate;
+        public bool IsInterface;
         public bool IsAbstract;
         public readonly List<CtorRow> ParamCtors = new List<CtorRow>();
         public readonly List<string> PublicProps = new List<string>();
+        public readonly List<InheritedRow> Inherited = new List<InheritedRow>();
     }
 
     private sealed class CtorRow
     {
-        public bool PublicOrFamily;
+        // 低组判断用：public、protected 或 protected internal（D10）
+        public bool PublicLike;
+        public string Access;
         public readonly List<string> Types = new List<string>();
         public readonly List<string> Names = new List<string>();
+    }
+
+    // D4 规则 2：声明在某个非公开基类上的继承公开属性（每个声明类型一行）
+    private sealed class InheritedRow
+    {
+        public string Declaring;
+        public List<string> Props;
     }
 }

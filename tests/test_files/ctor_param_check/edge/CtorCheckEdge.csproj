@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ctor_param_check 基准：I、V、G、C 组的分类输入（net8.0 库，只包含 Edge.cs）。
+       与 B 组共用 Edge.cs（B 组用它做 STJ 探针）。基准会把整个 ctor_param_check 文件夹复制到临时目录后再编译。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>CtorCheckEdge</AssemblyName>
+    <OutputType>Library</OutputType>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Edge.cs" />
+  </ItemGroup>
+</Project>

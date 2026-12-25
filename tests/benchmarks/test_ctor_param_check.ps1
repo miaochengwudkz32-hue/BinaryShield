@@ -1,20 +1,28 @@
-﻿# ctor_param_check 基准（2026-12-24）
-# spec: src\dotnet\ctor_param_check\spec.md 第 11 节
+﻿# ctor_param_check 基准（修订 4，2026-12-25；第二轮含 V-3，spec 15.12）
+# spec: src\dotnet\ctor_param_check\spec.md 第 11 节和第 15 节
 #
 # 用法:  powershell -ExecutionPolicy Bypass -File tests\benchmarks\test_ctor_param_check.ps1 [-KeepWork]
-# 退出码: 0 = 全部通过 | 1 = 有失败 | 2 = 缺少测试源文件
+# 退出码: 0 = 全部通过 | 1 = 有失败或 NOT RUN | 2 = 缺少测试源文件
 #
 # 被测工具: src\dotnet\ctor_param_check\ctor_param_check.exe（由 build.ps1 编译）。
 #           工具没有构建时，工具相关的检查会 FAIL（信息为：工具尚未构建）。
 #           B 组不依赖工具（只用 dist\bs.exe 和 STJ 测试程序）；它检验 spec 的"低"假设，
-#           以及高、不列出两类的预测（修订 1 起）。
+#           以及高、不列出两类的预测（修订 1 起），和修订 3 的探针（I-1、V-1、C-1、G-1）、修订 4 的探针（NS、V-2），第二轮的探针（V-3，spec 15.12）。
+#
+# 结果状态: PASS / FAIL；INFO = 只记录、不判定（B 组的 G-1、V-2 的 S-* 行和 V-3 的 V3-* 行）；NOT RUN = 条件没有出现（E14、E15），不算通过。
 #
 # 组别:
 #   A  分类：CtorCheckA.dll（由 tests\test_files\ctor_param_check\a\Types.cs 编译）的每个类型的类别、
 #      构造函数参数名、公开属性名、跳过计数、汇总、报告格式
-#   B  与 STJ 对照：b\Program.cs 发布后用 bs.exe 保护，普通版和保护版各运行一次，比较往返结果
+#   I  接口（spec 15.1）：CtorCheckEdge.dll（由 edge\Edge.cs 编译）里，接口不列出，计入跳过计数的"接口"
+#   V  protected internal 与 private protected（spec 15.2）；构造函数行写访问级别（D8）；protected internal 不列出（D10，修订 4）
+#   G  字段（spec 15.3）：字段不列出，不计数
+#   C  继承（spec 15.4）：修订 4 按 D10，protected internal 基类的派生类不列出；D4 规则 2（非公开派生类继承非公开基类的公开属性）留在高组并写继承行，不设继承组，汇总行不写继承数
+#   X  Avalonia 提示行（spec 15.5）：只在引用了 Avalonia* 程序集、且文件名不以 Avalonia 开头的 DLL 里出现
+#   B  与 STJ 对照：b\Program.cs 发布后用 bs.exe 保护，普通版和保护版各运行一次，比较往返结果；
+#      修订 4 加 NS 组（只读基类，判定）、V-2 组（set 方法的崩溃范围，只记录，spec 15.11）和 V-3 组（第二轮，只记录，spec 15.12）
 #   R  只读：输入的 SHA256 与文件列表前后不变；--out 位于输入文件夹之内 → 64 且不写文件
-#   E  退出码：66 / 65 / 0+WARN / 64 / 73；被独占锁定 → 66
+#   E  退出码：66 / 65 / 0+WARN / 64 / 73；被独占锁定 → 66；E14–E16（spec 15.6）
 #   F  文件夹：只看第一层的 DLL；路径含空格
 #   T  目标框架："目录模式下 bs.exe 会保护"的标注（.NET 8 → 是；net6.0、netstandard2.0 → 否）
 #   D  确定性：同一输入两次运行，报告逐字节相同
@@ -42,8 +50,19 @@ if (-not (Test-Path -LiteralPath $fixSrc)) {
 
 $script:results = New-Object System.Collections.ArrayList
 
+# 三种结果：Check 记 PASS 或 FAIL；Info 只记录（INFO）；NotRun 记 NOT RUN（条件没有出现，不算通过）
 function Check([string]$group, [string]$name, [bool]$cond, [string]$detail = '') {
-    [void]$script:results.Add([pscustomobject]@{ Group = $group; Test = $name; Pass = [bool]$cond; Detail = $detail })
+    $state = 'FAIL'
+    if ($cond) { $state = 'PASS' }
+    [void]$script:results.Add([pscustomobject]@{ Group = $group; Test = $name; State = $state; Detail = $detail })
+}
+
+function Info([string]$group, [string]$name, [string]$detail = '') {
+    [void]$script:results.Add([pscustomobject]@{ Group = $group; Test = $name; State = 'INFO'; Detail = $detail })
+}
+
+function NotRun([string]$group, [string]$name, [string]$detail = '') {
+    [void]$script:results.Add([pscustomobject]@{ Group = $group; Test = $name; State = 'NOT RUN'; Detail = $detail })
 }
 
 function Short([string]$s) {
@@ -84,6 +103,14 @@ function Get-ToolNote($r) {
     return ('退出码 ' + $r.Code)
 }
 
+# 一个检查的说明：工具没有构建 / 输入没有准备好 / 没有运行 / 退出码
+function Get-StepNote($r, [bool]$inputOk, [string]$inputName) {
+    if (-not $toolReady) { return ('工具尚未构建: ' + $tool) }
+    if (-not $inputOk) { return ($inputName + ' 没有准备好') }
+    if ($null -eq $r) { return '没有运行' }
+    return ('退出码 ' + $r.Code)
+}
+
 function Get-Sha([string]$path) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
@@ -118,7 +145,8 @@ function Write-Truncated([string]$src, [string]$dst) {
     [IO.File]::WriteAllBytes($dst, $cut)
 }
 
-# 解析报告文本。每个 "== 文件名 ==" 是一块；块里有目标框架、保护标注、[高][低] 列表、跳过计数、汇总。
+# 解析报告文本。每个 "== 文件名 ==" 是一块；块里有目标框架、保护标注、[高][低] 列表（继承行写在高组条目下）、跳过计数、汇总、Avalonia 提示。
+# 构造函数：Ctors 是参数名的数组（A 组用）；CtorSig 是 "参数名|访问级别" 的字符串（V 组用；没有标注时访问级别为空）。
 function Parse-Report([string]$text) {
     $blocks = New-Object System.Collections.ArrayList
     if ($null -eq $text) { return ,$blocks }
@@ -127,7 +155,7 @@ function Parse-Report([string]$text) {
     $item = $null
     foreach ($line in ($text -split "`r?`n")) {
         if ($line -match '^== (.+) ==\s*$') {
-            $cur = @{ File = $Matches[1]; Items = (New-Object System.Collections.ArrayList); Target = $null; Protect = $null; Skip = $null; Summary = $null; Conclusion = $false; Text = '' }
+            $cur = @{ File = $Matches[1]; Items = (New-Object System.Collections.ArrayList); Target = $null; Protect = $null; Skip = $null; Summary = $null; Conclusion = $false; AvNote = $false; Text = '' }
             [void]$blocks.Add($cur)
             $cat = $null
             $item = $null
@@ -137,37 +165,62 @@ function Parse-Report([string]$text) {
         $cur.Text += $line + "`n"
         if ($line -match '^目标框架:\s*(.*?)\s*$') { $cur.Target = $Matches[1]; $item = $null; continue }
         if ($line -match '目录模式下 bs\.exe 会保护:\s*(是|否)') { $cur.Protect = $Matches[1]; $item = $null; continue }
-        if ($line -match '^\[(高|低)\]') { $cat = $Matches[1]; $item = $null; continue }
+        if ($line -match '^\[(高·继承|高|低)\]') {
+            $cat = $Matches[1]
+            if ($cat -eq '高·继承') { $cat = '继承' }
+            $item = $null
+            continue
+        }
+        if ($line -match '^提示: 本程序集引用了 Avalonia。') { $cur.AvNote = $true; $item = $null; continue }
         if ($line -match '^\s+\d+\.\s+(\S+)\s+\[([^\]]*)\]') {
-            $item = @{ Cat = $cat; Name = $Matches[1]; Vis = $Matches[2]; Ctors = (New-Object System.Collections.ArrayList); Props = @(); Text = ($line + "`n") }
+            $item = @{ Cat = $cat; Name = $Matches[1]; Vis = $Matches[2]; Ctors = (New-Object System.Collections.ArrayList); CtorSig = (New-Object System.Collections.ArrayList); Props = @(); InhBase = $null; InhProps = @(); Text = ($line + "`n") }
             [void]$cur.Items.Add($item)
             continue
         }
-        if ($line -match '\.ctor\(.*\)\s+参数名（保护前）:\s*(.*?)\s*$') {
+        if ($line -match '^\s+\.ctor\(.*\)\s*(?:\[([^\]]+)\])?\s*参数名（保护前）:\s*(.*?)\s*$') {
+            $ctorAcc = [string]$Matches[1]
+            $ctorNames = [string]$Matches[2]
             if ($null -ne $item) {
-                [void]$item.Ctors.Add(@($Matches[1] -split ',' | ForEach-Object { $_.Trim() }))
+                [void]$item.Ctors.Add(@($ctorNames -split ',' | ForEach-Object { $_.Trim() }))
+                [void]$item.CtorSig.Add($ctorNames.Trim() + '|' + $ctorAcc)
+                $item.Text += $line + "`n"
+            }
+            continue
+        }
+        if ($line -match '^\s+继承的公开属性（声明在 (.+?) 上）:\s*(.*?)\s*$') {
+            $inhBase = $Matches[1]
+            $inhList = $Matches[2]
+            if ($null -ne $item) {
+                $item.InhBase = $inhBase
+                $item.InhProps = @($inhList -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
                 $item.Text += $line + "`n"
             }
             continue
         }
         if ($line -match '^\s+公开属性:\s*(.*?)\s*$') {
+            $propList = $Matches[1]
             if ($null -ne $item) {
-                $item.Props = @($Matches[1] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+                $item.Props = @($propList -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
                 $item.Text += $line + "`n"
             }
             continue
         }
         if ($line -match '^跳过（不列出）:') {
-            $g = 0; $d = 0; $a = 0
+            $g = 0; $d = 0; $a = 0; $i = 0
             if ($line -match '编译器生成\s*(\d+)') { $g = [int]$Matches[1] }
             if ($line -match '委托\s*(\d+)') { $d = [int]$Matches[1] }
+            if ($line -match '接口\s*(\d+)') { $i = [int]$Matches[1] }
             if ($line -match 'Avalonia 规则跳过\s*(\d+)') { $a = [int]$Matches[1] }
-            $cur.Skip = @{ Gen = $g; Del = $d; Av = $a }
+            $cur.Skip = @{ Gen = $g; Del = $d; Av = $a; If = $i }
             $item = $null
             continue
         }
-        if ($line -match '^汇总:\s*高\s*(\d+)\D+低\s*(\d+)') {
-            $cur.Summary = @{ High = [int]$Matches[1]; Low = [int]$Matches[2] }
+        if ($line -match '^汇总:\s*高\s*(\d+)\D+低\s*(\d+)(?:\D+继承\s*(\d+))?') {
+            $hi = [int]$Matches[1]
+            $lo = [int]$Matches[2]
+            $inh = -1
+            if ($Matches[3]) { $inh = [int]$Matches[3] }
+            $cur.Summary = @{ High = $hi; Low = $lo; Inh = $inh }
             $item = $null
             continue
         }
@@ -186,12 +239,20 @@ function Get-Block($blocks, [string]$file) {
     return $null
 }
 
-# 解析 STJ 测试程序的输出：CASE|<编号>|OK|<JSON> 或 CASE|<编号>|FAIL|<原因>
+# 报告里按全名找一个列出的类型；找不到或重复时返回 $null
+function Get-ItemByName($blk, [string]$name) {
+    if ($null -eq $blk) { return $null }
+    $hits = @($blk.Items | Where-Object { $_.Name -ceq $name })
+    if ($hits.Count -eq 1) { return $hits[0] }
+    return $null
+}
+
+# 解析 STJ 测试程序的输出：CASE|<编号>|OK|<JSON>、CASE|<编号>|FAIL|<原因>，或 CASE|<编号>|INFO|<JSON>
 function Get-Cases([string]$text) {
     $map = @{}
     if ($null -eq $text) { return $map }
     foreach ($line in ($text -split "`r?`n")) {
-        if ($line -match '^CASE\|([^|]+)\|(OK|FAIL)\|(.*)$') { $map[$Matches[1]] = @{ Status = $Matches[2]; Detail = $Matches[3] } }
+        if ($line -match '^CASE\|([^|]+)\|(OK|FAIL|INFO)\|(.*)$') { $map[$Matches[1]] = @{ Status = $Matches[2]; Detail = $Matches[3] } }
     }
     return $map
 }
@@ -201,10 +262,18 @@ function Get-RunNote($r) {
     return ('退出码 ' + $r.Code)
 }
 
+function Get-CodeText($r) {
+    if ($null -eq $r) { return '无' }
+    return [string]$r.Code
+}
+
 $setupError = $null
 $dllA = ''; $dllT6 = ''; $dllStd = ''; $dllSub = ''
+$dllEdge = ''; $dllStub = ''; $dllUses = ''; $dllUsesAv = ''; $fXBoth = ''
 $fA = ''; $fMixed = ''; $fBroken = ''; $fEmpty = ''; $fSub = ''; $fSpace = ''; $fExisting = ''
 $junkFile = ''; $nativeFile = ''; $truncFile = ''; $lockFile = ''
+$edgeBuildOk = $false
+$xOk = $false
 
 try {
     try {
@@ -261,6 +330,42 @@ try {
     if ($null -eq $setupError) {
         Check 'SETUP' '准备测试输入（构建 CtorCheckA、csc 合成程序集、复制输入）' $true ''
     }
+
+    # SETUP-2：修订 3 的边缘情况类型（edge\Edge.cs，I、V、G、C 组的分类输入；B 组也用它）
+    $outEdge = Join-Path $work 'out_edge'
+    $bEdge = $null
+    try {
+        $bEdge = Invoke-Exe 'dotnet' @('build', (Join-Path $work 'src\edge\CtorCheckEdge.csproj'), '-c', 'Release', '-o', $outEdge, '--nologo', '-v', 'q')
+        $edgeBuildOk = (($bEdge.Code -eq 0) -and (Test-Path -LiteralPath (Join-Path $outEdge 'CtorCheckEdge.dll')))
+        if ($edgeBuildOk) { $dllEdge = Join-Path $outEdge 'CtorCheckEdge.dll' }
+    }
+    catch { $edgeBuildOk = $false }
+    $edgeDetail = '没有运行'
+    if ($null -ne $bEdge) { $edgeDetail = ('退出码 ' + $bEdge.Code + ' ' + (Short ($bEdge.Out + ' ' + $bEdge.Err))) }
+    Check 'SETUP' 'SETUP-2 构建 CtorCheckEdge.dll（edge\Edge.cs，修订 3 的边缘情况类型）' $edgeBuildOk $edgeDetail
+
+    # SETUP-3：X 组的假程序集。Avalonia.Stub.dll 的文件名以 Avalonia 开头；UsesAvalonia.dll 引用它；
+    # Avalonia.UsesStub.dll 也引用它，但文件名以 Avalonia 开头（测"文件名"规则，spec 15.5）。
+    $outX = Join-Path $work 'out_x'
+    $dllStub = Join-Path $outX 'Avalonia.Stub.dll'
+    $dllUses = Join-Path $outX 'UsesAvalonia.dll'
+    $dllUsesAv = Join-Path $outX 'Avalonia.UsesStub.dll'
+    $xDetail = '没有运行'
+    try {
+        New-Item -ItemType Directory -Force -Path $outX | Out-Null
+        $cs1 = Invoke-Exe $csc @('/nologo', '/target:library', ('/out:' + $dllStub), (Join-Path $work 'src\x\Avalonia.Stub.cs'))
+        $cs2 = Invoke-Exe $csc @('/nologo', '/target:library', ('/reference:' + $dllStub), ('/out:' + $dllUses), (Join-Path $work 'src\x\UsesAvalonia.cs'))
+        $cs3 = Invoke-Exe $csc @('/nologo', '/target:library', ('/reference:' + $dllStub), ('/out:' + $dllUsesAv), (Join-Path $work 'src\x\UsesAvalonia.cs'))
+        $xDetail = ('csc 退出码 ' + $cs1.Code + ' / ' + $cs2.Code + ' / ' + $cs3.Code + '；' + (Short ($cs1.Out + ' ' + $cs1.Err + ' ' + $cs2.Out + ' ' + $cs2.Err + ' ' + $cs3.Out + ' ' + $cs3.Err)))
+        if (($cs1.Code -eq 0) -and ($cs2.Code -eq 0) -and ($cs3.Code -eq 0)) {
+            $fXBoth = Join-Path $work 'in\x_both'
+            Copy-Into $dllUses (Join-Path $fXBoth 'UsesAvalonia.dll')
+            Copy-Into $dllStub (Join-Path $fXBoth 'Avalonia.Stub.dll')
+            $xOk = $true
+        }
+    }
+    catch { $xDetail = $_.Exception.Message }
+    Check 'SETUP' 'SETUP-3 编译 X 组的假程序集（Avalonia.Stub.dll、UsesAvalonia.dll、Avalonia.UsesStub.dll）' $xOk $xDetail
 
     # ================= A 分类 =================
     $repA = Join-Path $work 'r_a.txt'
@@ -364,6 +469,117 @@ try {
     if (($null -ne $blkA) -and ($null -ne $blkA.Summary)) { $sumGot = ('高 ' + $blkA.Summary.High + '，低 ' + $blkA.Summary.Low) }
     Check 'A' '汇总：高 19、低 3（中已并入高）' $sumOk ($sumGot + '；' + (Get-ToolNote $rA))
 
+    # ================= I 接口（spec 15.1）=================
+    # 报告的类型都在 CtorCheckEdge.dll 里（edge\Edge.cs）。
+    $repEdge = Join-Path $work 'r_edge.txt'
+    $rEdge = $null
+    if ($edgeBuildOk) { $rEdge = Invoke-Tool @($dllEdge, '--out', $repEdge) }
+    $textEdge = Read-Text $repEdge
+    $blkEdge = Get-Block (Parse-Report $textEdge) 'CtorCheckEdge.dll'
+    $listedEdge = @()
+    if ($null -ne $blkEdge) { $listedEdge = @($blkEdge.Items | ForEach-Object { $_.Name }) }
+    $edgeNote = Get-StepNote $rEdge $edgeBuildOk 'CtorCheckEdge.dll（SETUP-2）'
+
+    Check 'I' 'I1 内部接口 IFoo（有公开属性）：不列出' (($null -ne $blkEdge) -and ($listedEdge -cnotcontains 'CtorCheck.Edge.IFoo')) ($edgeNote + '；列出的类型: ' + ($listedEdge -join ', '))
+    Check 'I' 'I2 公开接口 IPubFoo、无属性的接口 IMarker、公开实现类 FooPub、公开泛型容器 Holder`1：都不列出' (($null -ne $blkEdge) -and ($listedEdge -cnotcontains 'CtorCheck.Edge.IPubFoo') -and ($listedEdge -cnotcontains 'CtorCheck.Edge.IMarker') -and ($listedEdge -cnotcontains 'CtorCheck.Edge.FooPub') -and ($listedEdge -cnotcontains 'CtorCheck.Edge.Holder`1')) $edgeNote
+    $fooInt = Get-ItemByName $blkEdge 'CtorCheck.Edge.FooInt'
+    $fooIntOk = (($null -ne $fooInt) -and ($fooInt.Cat -eq '高') -and (($fooInt.Props -join ', ') -eq 'Name') -and (@($fooInt.Ctors | ForEach-Object { $_ -join ', ' }) -contains 'n'))
+    Check 'I' 'I3 内部实现类 FooInt（带参数构造函数 + 公开属性）：[高]，参数名 n，公开属性 Name' $fooIntOk $edgeNote
+    $skipEdge = $null
+    if ($null -ne $blkEdge) { $skipEdge = $blkEdge.Skip }
+    $ifGot = '无'
+    if ($null -ne $skipEdge) { $ifGot = [string]$skipEdge.If }
+    Check 'I' 'I4 跳过行写出"接口 2 个"（IFoo、IPubFoo 有公开属性；IMarker 没有属性，不计）' (($null -ne $skipEdge) -and ($skipEdge.If -eq 2)) ('接口计数 ' + $ifGot + '；' + $edgeNote)
+    Check 'I' 'I5 跳过行仍写出 Avalonia 规则跳过 1（AvBase；只计数）' (($null -ne $skipEdge) -and ($skipEdge.Av -eq 1)) $edgeNote
+
+    # ================= V protected internal / private protected（spec 15.2；修订 4：D10、D8）=================
+    # D10：protected internal 按实测不列出（V-1a、V-1c 的保护版参数名和属性都保留）。
+    $icV = Get-ItemByName $blkEdge 'CtorCheck.Edge.InternalPICtor'
+    Check 'V' 'V1 OuterV/PI（protected internal 嵌套类，带参数构造函数）：不列出（D10）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterV/PI') $edgeNote
+    Check 'V' 'V2 InternalPICtor 的构造函数行写 [protected internal]（D8：构造函数自己声明的级别）' (($null -ne $icV) -and ($icV.CtorSig -contains 'x|protected internal')) $edgeNote
+    Check 'V' 'V3 PubLowPI、PubLowPIAnn（公开类型，protected internal 带参数构造函数）：都不列出（D10）' (($listedEdge -cnotcontains 'CtorCheck.Edge.PubLowPI') -and ($listedEdge -cnotcontains 'CtorCheck.Edge.PubLowPIAnn')) $edgeNote
+    Check 'V' 'V4 InternalPICtor（内部类，公开属性 X）：[高]，标签 [internal]' (($null -ne $icV) -and ($icV.Cat -eq '高') -and ($icV.Vis -eq 'internal') -and (($icV.Props -join ', ') -eq 'X')) $edgeNote
+    Check 'V' 'V5 公开构造函数的行也写访问级别：FooInt 的 n 行写 [public]（D8）' (($null -ne $fooInt) -and ($fooInt.CtorSig -contains 'n|public')) $edgeNote
+    Check 'V' 'V6 PIPropOnly（只有 protected internal 属性，两个访问器都不是 public）：不列出' ($listedEdge -cnotcontains 'CtorCheck.Edge.PIPropOnly') $edgeNote
+    $piMixed = Get-ItemByName $blkEdge 'CtorCheck.Edge.PIMixed'
+    Check 'V' 'V7 PIMixed（get 是 public，set 是 protected internal）：[高]，公开属性 Name' (($null -ne $piMixed) -and ($piMixed.Cat -eq '高') -and (($piMixed.Props -join ', ') -eq 'Name')) $edgeNote
+    $ppV = Get-ItemByName $blkEdge 'CtorCheck.Edge.OuterPP/PP'
+    Check 'V' 'V8 OuterPP/PP（private protected 嵌套类，带参数构造函数）：[高]，标签 [private protected]' (($null -ne $ppV) -and ($ppV.Cat -eq '高') -and ($ppV.Vis -eq 'private protected')) $edgeNote
+
+    # ================= G 字段（spec 15.3）=================
+    $faG = Get-ItemByName $blkEdge 'CtorCheck.Edge.FieldAndProp'
+    Check 'G' 'G1 FieldAndProp（公开字段 F + 公开属性 Name）：[高]，公开属性只有 Name（字段不列）' (($null -ne $faG) -and ($faG.Cat -eq '高') -and (($faG.Props -join ', ') -eq 'Name')) $edgeNote
+    Check 'G' 'G2 OnlyFieldsDto（只有公开字段）：不列出' ($listedEdge -cnotcontains 'CtorCheck.Edge.OnlyFieldsDto') $edgeNote
+    Check 'G' 'G3 报告里没有字段相关的行（字段不分类，报告不变）' (($null -ne $textEdge) -and (-not $textEdge.Contains('字段'))) $edgeNote
+
+    # ================= C 继承（spec 15.4；修订 4：D10，继承组 D4 暂缓，见 15.11）=================
+    # D10：protected internal 基类按公开处理，它的公开属性不计入。所以 C1–C4、C7 都不列出。
+    # 继承组（[高·继承]）暂时没有成员：D4 规则 1 不可能出现（CS0060），规则 2 的情形 Edge.cs 里没有。
+    Check 'C' 'C1 BaseC（protected internal 基类，声明了公开属性 Name）：不列出（D10）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterC/BaseC') $edgeNote
+    Check 'C' 'C2 DerivedC（受保护派生类，继承 BaseC.Name）：不列出（D10）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterC/DerivedC') $edgeNote
+    Check 'C' 'C3 DeepC（沿继承链两层，Name 声明在 BaseC 上）：不列出（D10）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterC/DeepC') $edgeNote
+    Check 'C' 'C4 IntDerivedC（非公开派生类，继承 BaseC.Name）：不列出（D10：BaseC 按公开处理，不属于 D4 规则 2）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterC/IntDerivedC') $edgeNote
+    Check 'C' 'C5 OverC（派生类覆盖了 Name）：不列出' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterC/OverC') $edgeNote
+    Check 'C' 'C6 DerivedAv（非公开派生类，基类在 Avalonia 规则的命名空间里）：不列出（规则 4）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterAv/DerivedAv') $edgeNote
+    Check 'C' 'C7 BaseV（protected internal，virtual 公开属性 Name）：不列出（D10）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterC/BaseV') $edgeNote
+
+    $gotHigh = @()
+    $gotLow = @()
+    $gotInh = @()
+    if ($null -ne $blkEdge) {
+        $gotHigh = @($blkEdge.Items | Where-Object { $_.Cat -eq '高' } | ForEach-Object { $_.Name } | Sort-Object)
+        $gotLow = @($blkEdge.Items | Where-Object { $_.Cat -eq '低' } | ForEach-Object { $_.Name } | Sort-Object)
+        $gotInh = @($blkEdge.Items | Where-Object { $_.Cat -eq '继承' } | ForEach-Object { $_.Name } | Sort-Object)
+    }
+    # 修订 4（D10）：protected internal 按公开处理，不列出。
+    # 修订 4（D4 规则 2，2026-12-25 确认）：非公开派生类继承非公开基类的公开属性，留在高组（写继承行），不设继承组。
+    $wantHigh = @('CtorCheck.Edge.FieldAndProp', 'CtorCheck.Edge.FooInt', 'CtorCheck.Edge.InhBaseInt', 'CtorCheck.Edge.InhDerivedInt', 'CtorCheck.Edge.InternalPICtor', 'CtorCheck.Edge.OuterPP/PP', 'CtorCheck.Edge.PIMixed' | Sort-Object)
+    $wantLow = @()
+    $wantInh = @()
+    $setOk = (($gotHigh -join '|') -ceq ($wantHigh -join '|')) -and (($gotLow -join '|') -ceq ($wantLow -join '|')) -and (($gotInh -join '|') -ceq ($wantInh -join '|'))
+    Check 'C' 'C8 列出的集合完全一致（D10、D4 规则 2）：高 7（含 InhBaseInt、InhDerivedInt、InternalPICtor；不含 BaseC、BaseV、OuterV/PI、PubLow*）、低 0、继承组 0' $setOk ('高: ' + ($gotHigh -join ', ') + '；低: ' + ($gotLow -join ', ') + '；继承: ' + ($gotInh -join ', ') + '；' + $edgeNote)
+    $sumE = $null
+    if ($null -ne $blkEdge) { $sumE = $blkEdge.Summary }
+    $sumEText = '无汇总行'
+    if ($null -ne $sumE) { $sumEText = ('高 ' + $sumE.High + '，低 ' + $sumE.Low) }
+    Check 'C' 'C9 汇总行写 "汇总: 高 7，低 0"（修订 4：继承行不计数，D4 规则 2）' (($null -ne $sumE) -and ($sumE.High -eq 7) -and ($sumE.Low -eq 0)) ($sumEText + '；' + $edgeNote)
+    # C10（修订 4，D4 规则 2，2026-12-25 确认）：InhDerivedInt 没有自己的属性，继承非公开基类 InhBaseInt 的公开属性 Name。
+    # 报告应写：高，标签 [internal]，并有一行"继承的公开属性（声明在 CtorCheck.Edge.InhBaseInt 上）: Name"。
+    $idInh = Get-ItemByName $blkEdge 'CtorCheck.Edge.InhDerivedInt'
+    $c10ok = (($null -ne $idInh) -and ($idInh.Cat -eq '高') -and ($idInh.Vis -eq 'internal') -and ($idInh.InhBase -ceq 'CtorCheck.Edge.InhBaseInt') -and (($idInh.InhProps -join ', ') -ceq 'Name'))
+    $c10Got = '报告里没有这个类型'
+    if ($null -ne $idInh) { $c10Got = ('[' + $idInh.Cat + '] [' + $idInh.Vis + ']；继承行：' + $idInh.InhBase + ' / ' + ($idInh.InhProps -join ', ')) }
+    Check 'C' 'C10 InhDerivedInt（非公开派生类，继承非公开基类 InhBaseInt.Name）：高，标签 [internal]，有继承行（D4 规则 2）' $c10ok ($c10Got + '；' + $edgeNote)
+
+    # ================= X Avalonia 提示行（spec 15.5）=================
+    $repX1 = Join-Path $work 'r_x1.txt'
+    $rX1 = $null
+    if ($xOk) { $rX1 = Invoke-Tool @($dllUses, '--out', $repX1) }
+    $xU = Get-Block (Parse-Report (Read-Text $repX1)) 'UsesAvalonia.dll'
+    Check 'X' 'X1 引用了 Avalonia.Stub 的 DLL（文件名不以 Avalonia 开头）：段落里有提示行' (($null -ne $xU) -and $xU.AvNote) (Get-StepNote $rX1 $xOk 'X 组假程序集（SETUP-3）')
+
+    $repX2 = Join-Path $work 'r_x2.txt'
+    $rX2 = $null
+    if ($xOk) { $rX2 = Invoke-Tool @($dllStub, '--out', $repX2) }
+    $xS = Get-Block (Parse-Report (Read-Text $repX2)) 'Avalonia.Stub.dll'
+    Check 'X' 'X2 Avalonia.Stub.dll（文件名以 Avalonia 开头，本身不引用 Avalonia）：没有提示行' (($null -ne $xS) -and (-not $xS.AvNote)) (Get-StepNote $rX2 $xOk 'X 组假程序集（SETUP-3）')
+
+    Check 'X' 'X3 CtorCheckA.dll（不引用 Avalonia 程序集）：没有提示行' (($null -ne $blkA) -and (-not $blkA.AvNote)) (Get-ToolNote $rA)
+
+    $repX4 = Join-Path $work 'r_x4.txt'
+    $rX4 = $null
+    if ($xOk) { $rX4 = Invoke-Tool @($fXBoth, '--out', $repX4) }
+    $textX4 = Read-Text $repX4
+    $x4U = Get-Block (Parse-Report $textX4) 'UsesAvalonia.dll'
+    $x4S = Get-Block (Parse-Report $textX4) 'Avalonia.Stub.dll'
+    Check 'X' 'X4 文件夹（两个 DLL）：提示行只在 UsesAvalonia.dll 的段落里，Avalonia.Stub.dll 的段落里没有' (($null -ne $x4U) -and ($null -ne $x4S) -and $x4U.AvNote -and (-not $x4S.AvNote)) (Get-StepNote $rX4 $xOk 'X 组假程序集（SETUP-3）')
+
+    $repX5 = Join-Path $work 'r_x5.txt'
+    $rX5 = $null
+    if ($xOk) { $rX5 = Invoke-Tool @($dllUsesAv, '--out', $repX5) }
+    $xV = Get-Block (Parse-Report (Read-Text $repX5)) 'Avalonia.UsesStub.dll'
+    Check 'X' 'X5 文件名以 Avalonia 开头、但引用了 Avalonia.Stub 的 DLL：没有提示行（规则按文件名判断）' (($null -ne $xV) -and (-not $xV.AvNote)) (Get-StepNote $rX5 $xOk 'X 组假程序集（SETUP-3）')
+
     # ================= B 与 STJ 对照（不依赖工具）=================
     $bPub = Join-Path $work 'pub_b'
     $bOut = Join-Path $work 'out_b'
@@ -375,7 +591,7 @@ try {
     }
     $bpDetail = '准备测试输入失败'
     if ($null -ne $bp) { $bpDetail = ('退出码 ' + $bp.Code + ' ' + (Short ($bp.Out + ' ' + $bp.Err))) }
-    Check 'B' 'B0-1 发布 STJ 测试程序（net8.0，框架依赖）' $bpOk $bpDetail
+    Check 'B' 'B0-1 发布 STJ 测试程序（net8.0，框架依赖；含 edge\Edge.cs 的探针类型）' $bpOk $bpDetail
 
     $bsRes = $null
     if ($bpOk -and (Test-Path -LiteralPath $bs) -and (Test-Path -LiteralPath $obfDll)) {
@@ -398,11 +614,21 @@ try {
     if ($null -ne $plainRun) { $plainMap = Get-Cases $plainRun.Out }
     $protMap = @{}
     if ($null -ne $protRun) { $protMap = Get-Cases $protRun.Out }
-    Check 'B' 'B0-3 普通版运行：退出码 0，输出 18 个用例' (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMap.Count -eq 18)) ((Get-RunNote $plainRun) + '；用例数 ' + $plainMap.Count)
-    Check 'B' 'B0-4 保护版运行：退出码 0，输出 18 个用例' (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMap.Count -eq 18)) ((Get-RunNote $protRun) + '；用例数 ' + $protMap.Count)
+    # 用例总数：修订 1 之前 18 个；修订 3 新增 I-1、V-1a/b/c、C-1a–e、G-1（INFO）共 10 个 → 28；
+    #   修订 4 新增 NS-1–5（5 个，判定）和 V-2 的 S-*（10 个，INFO）→ 43。第二轮（spec 15.12）新增 V-3 的 V3-*（10 个，INFO）→ 53。INFO 共 21 个（G-1、S-* 和 V3-*）。
+    $bCaseTotal = 53
+    Check 'B' ('B0-3 普通版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 21 个 INFO）') (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMap.Count -eq $bCaseTotal)) ((Get-RunNote $plainRun) + '；用例数 ' + $plainMap.Count)
+    Check 'B' ('B0-4 保护版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 21 个 INFO；修订 4：创建对象的异常不再让程序退出）') (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMap.Count -eq $bCaseTotal)) ((Get-RunNote $protRun) + '；用例数 ' + $protMap.Count)
 
     # 期望（spec 11 B 组，修订 1）：高（包括原来的中）→ 保护版失败、普通版成功；不列出 → 保护版成功。
     # 低（spec 5.3 的假设）：没有标记 → 保护版结果与普通版相同；带 [JsonConstructor] 标记 → 普通版 OK、保护版 FAIL。
+    # 修订 3（spec 15）：I-1（接口，只做序列化）普通版和保护版 OK；V-1b 与普通版相同。
+    # 修订 4（spec 15.11）：
+    #   V-1a、V-1c 保护版 OK（D10：protected internal 不被隐藏，参数名和属性保留）。修订 3 的预测（V-1a、V-1c 保护版 FAIL）与实测相反。
+    #   C-1a–e 保护版 FAIL，原因 create:MissingMethodException：外层类里调用基类的 set 方法时抛出。这不是 STJ 的问题，
+    #     工具的分类检查也看不到它。修订 3 的预测（C-1d、C-1e 保护版 OK）与实测不符。
+    #   NS-1、NS-2、NS-4 保护版 OK（基类只有 get，没有 set）；NS-3、NS-5 保护版 FAIL，原因 PropCount0Expected1（内部类的只读公开属性被隐藏）。
+    #   S-*（V-2）只记录，不判定：见 G-1 之后的 INFO 循环。
     # 判断：往返结果相同，且 JSON 的属性数量等于期望（属性名不比较，因为 Obfuscar 可能改名）。
     # 历史（2026-12-24）：第一次红跑时 L-AnnotatedInternal 的期望写成"相同"，与假设矛盾，已改正；
     #   H-Pt 的往返比较原先不查属性数量，`{}` 被当成 OK，已加属性数量检查。
@@ -427,24 +653,76 @@ try {
         @{ Id = 'L-PubLowInternalCtor'; Cat = '低';     Plain = 'ANY'; Prot = 'SAME' }
         @{ Id = 'L-SealedPubRec';       Cat = '低';     Plain = 'ANY'; Prot = 'SAME' }
         @{ Id = 'L-AnnotatedInternal';  Cat = '低（标记 [JsonConstructor]）'; Plain = 'OK'; Prot = 'FAIL' }
+        @{ Id = 'I-1-HolderIface';      Cat = '接口（只做序列化；内层对象的属性个数，spec 15.1）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'V-1a-ProtIntNested';   Cat = '不列出（D10：protected internal 嵌套类，带参数构造函数）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'V-1b-PubLowPI';        Cat = '不列出（D10：protected internal 构造函数，无标记）'; Plain = 'ANY'; Prot = 'SAME' }
+        @{ Id = 'V-1c-PubLowPIAnn';     Cat = '不列出（D10：protected internal 构造函数，[JsonConstructor]）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'C-1a-DerivedC';        Cat = '不列出（D10：受保护派生类，继承 protected internal 基类的属性，spec 15.4）'; Plain = 'OK'; Prot = 'FAIL'; ProtReason = 'create:MissingMethodException' }
+        @{ Id = 'C-1b-DeepC';           Cat = '不列出（D10：沿继承链两层）'; Plain = 'OK'; Prot = 'FAIL'; ProtReason = 'create:MissingMethodException' }
+        @{ Id = 'C-1c-IntDerivedC';     Cat = '不列出（D10：非公开派生类，继承的公开属性）'; Plain = 'OK'; Prot = 'FAIL'; ProtReason = 'create:MissingMethodException' }
+        @{ Id = 'C-1d-OverC';           Cat = '不列出（派生类覆盖了属性）'; Plain = 'OK'; Prot = 'FAIL'; ProtReason = 'create:MissingMethodException' }
+        @{ Id = 'C-1e-DerivedAv';       Cat = '不列出（基类在 Avalonia 规则的命名空间里）'; Plain = 'OK'; Prot = 'FAIL'; ProtReason = 'create:MissingMethodException' }
+        @{ Id = 'NS-1-DerP';            Cat = '不列出（D10：受保护派生类，继承 protected internal 基类的只读属性）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'NS-2-DerI';            Cat = '不列出（D10：内部派生类，继承 protected internal 基类的只读属性）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'NS-3-DerII';           Cat = '内部派生类，继承内部基类的只读属性（D4 规则 2 的情形，已确认，见 15.4）'; Plain = 'OK'; Prot = 'FAIL'; ProtReason = 'PropCount0Expected1' }
+        @{ Id = 'NS-4-BasePI';          Cat = '不列出（D10：protected internal 类型的只读属性）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'NS-5-BaseI';           Cat = '高（内部类型的只读公开属性）'; Plain = 'OK'; Prot = 'FAIL'; ProtReason = 'PropCount0Expected1' }
     )
     foreach ($c in $bCases) {
         $pl = $plainMap[$c.Id]
         $pr = $protMap[$c.Id]
         $want = '保护版与普通版结果相同'
-        if ($c.Prot -ne 'SAME') { $want = ('普通版 ' + $c.Plain + '，保护版 ' + $c.Prot) }
+        if ($c.Prot -ne 'SAME') {
+            $want = ('普通版 ' + $c.Plain + '，保护版 ' + $c.Prot)
+            if ($c.ContainsKey('ProtReason')) { $want = $want + '（原因 ' + $c.ProtReason + '）' }
+        }
         $got = '无输出'
         $problems = @()
         if ($null -eq $pl) { $problems += '普通版没有这个用例的输出' }
         if ($null -eq $pr) { $problems += '保护版没有这个用例的输出' }
         if (($null -ne $pl) -and ($null -ne $pr)) {
             $got = ('普通版 ' + $pl.Status + '，保护版 ' + $pr.Status)
+            if ($pr.Status -eq 'FAIL') { $got = $got + '（' + $pr.Detail + '）' }
             if (($c.Plain -eq 'OK') -and ($pl.Status -ne 'OK')) { $problems += '普通版应为 OK' }
             if (($c.Prot -eq 'OK') -and ($pr.Status -ne 'OK')) { $problems += ('保护版应为 OK（' + $pr.Detail + '）') }
-            if (($c.Prot -eq 'FAIL') -and ($pr.Status -ne 'FAIL')) { $problems += '保护版应为 FAIL' }
+            if (($c.Prot -eq 'FAIL') -and ($pr.Status -ne 'FAIL')) { $problems += ('保护版应为 FAIL（实际 ' + $pr.Status + '：' + $pr.Detail + '）') }
+            if (($c.Prot -eq 'FAIL') -and $c.ContainsKey('ProtReason') -and ($pr.Status -eq 'FAIL') -and ($pr.Detail -ne $c.ProtReason)) { $problems += ('保护版原因应为 ' + $c.ProtReason + '，实际为 ' + $pr.Detail) }
             if (($c.Prot -eq 'SAME') -and ($pr.Status -ne $pl.Status)) { $problems += '保护版与普通版结果不同' }
         }
         Check 'B' ('B ' + $c.Id + '（' + $c.Cat + '）：' + $want) ($problems.Count -eq 0) ($got + '；' + ($problems -join '；'))
+    }
+
+    # G-1：只记录，不判定（spec 15.3，D3 由你决定）。普通版与保护版的 JSON 原样写出。
+    $g1p = $plainMap['G-1-OnlyFieldsDto']
+    $g1q = $protMap['G-1-OnlyFieldsDto']
+    $g1pText = '无输出'
+    if ($null -ne $g1p) { $g1pText = $g1p.Detail }
+    $g1qText = '无输出'
+    if ($null -ne $g1q) { $g1qText = $g1q.Detail }
+    Info 'B' 'B G-1-OnlyFieldsDto（IncludeFields = true；只记录，不判定，spec 15.3 / D3）' ('普通版 ' + $g1pText + '；保护版 ' + $g1qText)
+
+    # V-2（修订 4，D11，spec 15.11）：set 方法的崩溃范围。只记录，不判定。
+    # S-PI-1/2、S-P-1/2、S-I-1/2：set 写在外层类 OuterS 的工厂方法里；S-PI-3/4、S-I-3/4：set 写在 Main（Program.cs）里。
+    foreach ($sid in @('S-PI-1', 'S-PI-2', 'S-PI-3', 'S-PI-4', 'S-P-1', 'S-P-2', 'S-I-1', 'S-I-2', 'S-I-3', 'S-I-4')) {
+        $sp = $plainMap[$sid]
+        $sq = $protMap[$sid]
+        $spText = '无输出'
+        if ($null -ne $sp) { $spText = $sp.Detail }
+        $sqText = '无输出'
+        if ($null -ne $sq) { $sqText = $sq.Detail }
+        Info 'B' ('B ' + $sid + '（V-2 set 方法的崩溃范围，只记录，spec 15.11）') ('普通版 ' + $spText + '；保护版 ' + $sqText)
+    }
+
+    # V-3（修订 4 第二轮，spec 15.12）：set 方法的崩溃范围（顶层类、类自己的 set、嵌套类的 get 和普通方法）。只记录，不判定。
+    # V3-T*：顶层类；V3-N1 外层类设置，V3-N2 Main 设置，V3-N3 嵌套类自己设置；V3-G1 外层类读取 get；V3-M1 外层类调用普通方法。
+    foreach ($vid in @('V3-T1', 'V3-T2', 'V3-T3', 'V3-T4', 'V3-T5', 'V3-N1', 'V3-N2', 'V3-N3', 'V3-G1', 'V3-M1')) {
+        $vp = $plainMap[$vid]
+        $vq = $protMap[$vid]
+        $vpText = '无输出'
+        if ($null -ne $vp) { $vpText = $vp.Detail }
+        $vqText = '无输出'
+        if ($null -ne $vq) { $vqText = $vq.Detail }
+        Info 'B' ('B ' + $vid + '（V-3 set 方法的崩溃范围，第二轮，只记录，spec 15.12）') ('普通版 ' + $vpText + '；保护版 ' + $vqText)
     }
 
     $btRes = $null
@@ -547,6 +825,141 @@ try {
     $e13Text = Read-Text $e13Out
     Check 'E' 'E13 报告文件被其它程序独占锁定（写入失败）：退出码 73，错误输出含无法写出报告文件，被锁定的文件内容不变，输入 SHA256 不变' (($null -ne $rE13) -and ($rE13.Code -eq 73) -and ($rE13.Err -like '*无法写出报告文件*') -and ($e13Text -eq 'E13-KNOWN-CONTENT') -and ((Get-Sha $dllA) -eq $shaA)) (Get-ToolNote $rE13)
 
+    # E14：输入在检查期间被改动（情况 c，退出码 70）。两个版本只有 PE 头里的 TimeDateStamp 一个字节不同（长度相同）。
+    # 后台作业用临时文件加原子替换（File.Replace）在两个版本之间反复切换。运行 20 次，每次用新的 --out 路径。
+    $e14Dir = Join-Path $work 'e14_in'
+    $e14Target = Join-Path $e14Dir 'CtorCheckA.dll'
+    # 变体放在单独的文件夹 e14_var；报告写在 $work（它的上一级）。--out 位于输入文件夹之内会返回 64（R3），所以两者必须分开。
+    $e14VarDir = Join-Path $work 'e14_var'
+    $e14VarA = Join-Path $e14VarDir 'e14_varA.dll'
+    $e14VarB = Join-Path $e14VarDir 'e14_varB.dll'
+    $e14Flag = Join-Path $work 'e14_stop.flag'
+    $e14Status = Join-Path $work 'e14_flips.txt'
+    # File.Replace 的备份文件必须是真实路径：Windows PowerShell 5.1 把 $null 传成空字符串，.NET Framework 会报"路径的形式不合法"。
+    $e14Bak = Join-Path $work 'e14_swap.bak'
+    $e14Out = Join-Path $work 'e14_out'
+    $shaVarA = ''
+    $shaVarB = ''
+    $preA = $null
+    $preB = $null
+    try {
+        New-Item -ItemType Directory -Force -Path $e14Dir | Out-Null
+        New-Item -ItemType Directory -Force -Path $e14Out | Out-Null
+        New-Item -ItemType Directory -Force -Path $e14VarDir | Out-Null
+        $bytesA = [IO.File]::ReadAllBytes($dllA)
+        $lfa = [BitConverter]::ToInt32($bytesA, 0x3C)
+        $bytesB = [byte[]]$bytesA.Clone()
+        $bytesB[$lfa + 8] = $bytesB[$lfa + 8] -bxor 0x01
+        [IO.File]::WriteAllBytes($e14VarA, $bytesA)
+        [IO.File]::WriteAllBytes($e14VarB, $bytesB)
+        $shaVarA = Get-Sha $e14VarA
+        $shaVarB = Get-Sha $e14VarB
+        $preA = Invoke-Tool @($e14VarA, '--out', (Join-Path $work 'e14_pre_a.txt'))
+        $preB = Invoke-Tool @($e14VarB, '--out', (Join-Path $work 'e14_pre_b.txt'))
+        $e14PreOk = (($null -ne $preA) -and ($null -ne $preB) -and ($preA.Code -eq 0) -and ($preB.Code -eq 0) -and ($shaVarA -ne '') -and ($shaVarA -ne $shaVarB))
+        Check 'E' 'E14-pre 前提：两个版本都能被正常读取（退出码 0），SHA256 不同' $e14PreOk ('版本 A 退出码 ' + (Get-CodeText $preA) + '，版本 B 退出码 ' + (Get-CodeText $preB) + '；' + (Get-ToolNote $preA))
+
+        if ($e14PreOk) {
+            New-Item -ItemType Directory -Force -Path $e14Dir | Out-Null
+            Copy-Item -LiteralPath $e14VarA -Destination $e14Target -Force
+            $e14Job = Start-Job -ScriptBlock {
+                param($va, $vb, $target, $flag, $statusFile, $bakFile)
+                $i = 0
+                $okN = 0
+                $errN = 0
+                $lastErr = ''
+                while (-not (Test-Path -LiteralPath $flag)) {
+                    $src = $va
+                    if (($i % 2) -eq 1) { $src = $vb }
+                    try {
+                        [IO.File]::Copy($src, ($target + '.tmp'), $true)
+                        [IO.File]::Replace(($target + '.tmp'), $target, $bakFile)
+                        $okN++
+                    }
+                    catch { $errN++; $lastErr = $_.Exception.Message }
+                    $i++
+                }
+                [IO.File]::WriteAllText($statusFile, ('翻转成功 ' + $okN + ' 次，失败 ' + $errN + ' 次；最后一次失败：' + $lastErr), (New-Object Text.UTF8Encoding($false)))
+            } -ArgumentList $e14VarA, $e14VarB, $e14Target, $e14Flag, $e14Status, $e14Bak
+            $e14Runs = New-Object System.Collections.ArrayList
+            try {
+                for ($k = 1; $k -le 20; $k++) {
+                    $repK = Join-Path $e14Out ('rep_' + $k + '.txt')
+                    $rk = Invoke-Tool @($e14Target, '--out', $repK)
+                    $textK = Read-Text $repK
+                    $shaK = ''
+                    if (($null -ne $textK) -and ($textK -match 'SHA256:\s*([0-9A-Fa-f]{64})')) { $shaK = $Matches[1].ToUpper() }
+                    [void]$e14Runs.Add([pscustomobject]@{ K = $k; Code = $rk.Code; Out = $rk.Out; Err = $rk.Err; Exists = (Test-Path -LiteralPath $repK); Sha = $shaK })
+                }
+            }
+            finally {
+                [IO.File]::WriteAllText($e14Flag, 'stop', (New-Object Text.UTF8Encoding($false)))
+                Wait-Job -Job $e14Job -Timeout 15 | Out-Null
+                Stop-Job -Job $e14Job -ErrorAction SilentlyContinue
+                Remove-Job -Job $e14Job -Force -ErrorAction SilentlyContinue
+            }
+
+            $n70 = @($e14Runs | Where-Object { $_.Code -eq 70 }).Count
+            $n70c = @($e14Runs | Where-Object { ($_.Code -eq 70) -and ($_.Err -like '*检查期间输入文件被改动*') }).Count
+            $badCode = @($e14Runs | Where-Object { @(0, 65, 66, 70) -notcontains $_.Code })
+            $bad70 = @($e14Runs | Where-Object { ($_.Code -eq 70) -and ($_.Exists -or ($_.Out.Trim() -ne '') -or (-not (($_.Err -like '*检查期间输入文件被改动*') -or ($_.Err -like '*内部错误（IOException）*')))) })
+            $badSha = @($e14Runs | Where-Object { ($_.Code -eq 0) -and (@($shaVarA, $shaVarB) -notcontains $_.Sha) })
+            $codeDist = @($e14Runs | Group-Object -Property Code | ForEach-Object { 'exit ' + $_.Name + ' × ' + $_.Count }) -join '，'
+            $e14Detail = ('退出码分布: ' + $codeDist + '；情况 c 的次数 ' + $n70c + '；后台作业：' + (Read-Text $e14Status))
+            $invariantsOk = (($badCode.Count -eq 0) -and ($bad70.Count -eq 0) -and ($badSha.Count -eq 0))
+            if ($n70 -eq 0) {
+                NotRun 'E' 'E14 输入在检查期间被改动（情况 c）：退出码 70，没有报告' ('20 次都没有触发 70，NOT RUN（不算 PASS）。' + $e14Detail)
+            }
+            elseif ($invariantsOk -and ($n70c -eq 0)) {
+                NotRun 'E' 'E14 输入在检查期间被改动（情况 c）：退出码 70，没有报告' ('触发了 70，但没有一次是情况 c（只有情况 c′），条件没有出现，NOT RUN（不算 PASS）。' + $e14Detail)
+            }
+            else {
+                Check 'E' 'E14 输入在检查期间被改动（情况 c）：退出码 70 的运行没有报告、stdout 为空、stderr 为情况 c 或 c′ 的文字，且至少一次是情况 c；退出码 0 的报告 SHA256 是两个版本之一；退出码只能是 0、65、66、70' (($badCode.Count -eq 0) -and ($bad70.Count -eq 0) -and ($badSha.Count -eq 0) -and ($n70c -ge 1)) ('非法退出码 ' + $badCode.Count + ' 次，70 的违规 ' + $bad70.Count + ' 次，SHA256 违规 ' + $badSha.Count + ' 次；' + $e14Detail)
+            }
+        }
+        else {
+            Check 'E' 'E14 输入在检查期间被改动（情况 c）' $false '前提（E14-pre）不成立，没有运行'
+        }
+    }
+    catch {
+        Check 'E' 'E14 输入在检查期间被改动（情况 c）' $false ('E14 运行出错：' + $_.Exception.Message)
+    }
+
+    # E15：目录无法列出（情况 a，spec 15.6）。用 icacls 拒绝当前用户读取 $work 里的一个文件夹（不需要管理员权限）。
+    # 先确认 GetFiles 确实被拒绝；确认不了就记 NOT RUN。
+    $e15Dir = Join-Path $work 'e15_locked'
+    New-Item -ItemType Directory -Force -Path $e15Dir | Out-Null
+    Copy-Item -LiteralPath $dllA -Destination (Join-Path $e15Dir 'CtorCheckA.dll') -Force
+    $e15User = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $e15Denied = $false
+    $e15Pre = $false
+    $rE15 = $null
+    try {
+        & icacls $e15Dir /deny ("${e15User}:(OI)(CI)(R)") | Out-Null
+        $e15Denied = ($LASTEXITCODE -eq 0)
+        if ($e15Denied) {
+            try { [void][IO.Directory]::GetFiles($e15Dir) }
+            catch { $e15Pre = (($_.Exception -is [UnauthorizedAccessException]) -or ($_.Exception.InnerException -is [UnauthorizedAccessException])) }
+        }
+        if ($e15Pre) { $rE15 = Invoke-Tool @($e15Dir, '--out', (Join-Path $work 'r_e15.txt')) }
+    }
+    finally {
+        if ($e15Denied) { & icacls $e15Dir /remove:d $e15User | Out-Null }
+    }
+    if ($e15Pre) {
+        Check 'E' 'E15 目录无法列出（权限被拒绝，情况 a）：退出码 66' (($null -ne $rE15) -and ($rE15.Code -eq 66)) (Get-ToolNote $rE15)
+    }
+    else {
+        NotRun 'E' 'E15 目录无法列出（情况 a）：退出码 66' 'icacls 拒绝读取没有生效（前提不成立），NOT RUN'
+    }
+
+    # E16：失败时不删改已有报告（D9）。--out 指向一个已有的文件（内容带标记），输入是截断的 DLL（退出码 65）。
+    $e16Out = Join-Path $work 'r_e16_marker.txt'
+    [IO.File]::WriteAllText($e16Out, 'E16-MARKER', (New-Object Text.UTF8Encoding($false)))
+    $rE16 = Invoke-Tool @($truncFile, '--out', $e16Out)
+    $e16Text = Read-Text $e16Out
+    Check 'E' 'E16 失败（截断的 DLL）：退出码 65，已有的报告文件内容不变（D9）' (($null -ne $rE16) -and ($rE16.Code -eq 65) -and ($e16Text -eq 'E16-MARKER')) (Get-ToolNote $rE16)
+
     # ================= F 文件夹 =================
     $repF1 = Join-Path $work 'r_f1.txt'
     $rF1 = Invoke-Tool @($fSub, '--out', $repF1)
@@ -597,21 +1010,27 @@ finally {
 Write-Host ''
 Write-Host '=== ctor_param_check 基准结果 ===' -ForegroundColor Cyan
 foreach ($r in @($script:results)) {
-    $mark = 'FAIL'
     $color = 'Red'
-    if ($r.Pass) { $mark = 'PASS'; $color = 'Green' }
-    $line = ('[' + $mark + '] ' + $r.Test)
-    if ((-not $r.Pass) -and $r.Detail) { $line += ('  -- ' + $r.Detail) }
+    if ($r.State -eq 'PASS') { $color = 'Green' }
+    if ($r.State -eq 'INFO') { $color = 'Gray' }
+    if ($r.State -eq 'NOT RUN') { $color = 'Yellow' }
+    $line = ('[' + $r.State + '] ' + $r.Test)
+    if (($r.State -ne 'PASS') -and $r.Detail) { $line += ('  -- ' + $r.Detail) }
     Write-Host $line -ForegroundColor $color
 }
 Write-Host ''
 $totalFail = 0
+$notRunTotal = 0
 foreach ($g in @($script:results | ForEach-Object { $_.Group } | Select-Object -Unique)) {
-    $rs = @($script:results | Where-Object { $_.Group -eq $g })
-    $ok = @($rs | Where-Object { $_.Pass }).Count
+    $rs = @($script:results | Where-Object { ($_.Group -eq $g) -and ($_.State -ne 'INFO') })
+    $ok = @($rs | Where-Object { $_.State -eq 'PASS' }).Count
+    $nr = @($rs | Where-Object { $_.State -eq 'NOT RUN' }).Count
     $totalFail += ($rs.Count - $ok)
-    Write-Host ('组 ' + $g + ': ' + $ok + '/' + $rs.Count + ' PASS')
+    $notRunTotal += $nr
+    $nrText = ''
+    if ($nr -gt 0) { $nrText = '（NOT RUN ' + $nr + '）' }
+    Write-Host ('组 ' + $g + ': ' + $ok + '/' + $rs.Count + ' PASS' + $nrText)
 }
-Write-Host ('失败合计: ' + $totalFail)
+Write-Host ('失败合计: ' + $totalFail + '（其中 NOT RUN ' + $notRunTotal + '）')
 if ($totalFail -eq 0) { exit 0 }
 exit 1

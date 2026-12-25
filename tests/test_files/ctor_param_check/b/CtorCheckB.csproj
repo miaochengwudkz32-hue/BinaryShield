@@ -13,5 +13,9 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\a\Types.cs" />
+    <!-- 修订 3（spec 第 15 节）：边缘情况的探针类型，与 edge\CtorCheckEdge.csproj 共用 -->
+    <Compile Include="..\edge\Edge.cs" />
+    <!-- 修订 4（D11、D12）：NS 组（只读基类）和 V-2 组（set 方法）的探针，只在本项目里编译 -->
+    <Compile Include="Probes.cs" />
   </ItemGroup>
 </Project>
