@@ -159,7 +159,7 @@ STEP 10 — Plain-language decision log
 ```
 
 ### Stuck rule
-Same error after 5 attempts → stop immediately → write details to `the stuck log` → wait for human input.
+Same error after 5 attempts → stop immediately → write details down → wait for human input.
 Do not retry. Do not try a different approach without human confirmation.
 
 ### Avalonia rule
