@@ -20,7 +20,7 @@
 #   C  继承（spec 15.4）：修订 4 按 D10，protected internal 基类的派生类不列出；D4 规则 2（非公开派生类继承非公开基类的公开属性）留在高组并写继承行，不设继承组，汇总行不写继承数
 #   N  嵌套类的有效可见性（spec 15.4 第 2 条，2026-12-27）：n\Nested.cs 编译成 CtorCheckN.dll（SETUP-4）；
 #      internal 外层里的公开嵌套类，以及派生自非公开嵌套基类的类，按有效可见性计入规则 2（N1–N4、N6–N7 修复前应 FAIL，N5、N8 修复前后都应 PASS）
-#   X  Avalonia 提示行（spec 15.5）：只在引用了 Avalonia* 程序集、且文件名不以 Avalonia 开头的 DLL 里出现
+#   X  Avalonia 提示行（spec 15.5）：只在引用了 Avalonia* 程序集、且文件名不以 Avalonia 开头的 DLL 里出现；文字写"本段列出的"（X6）
 #   B  与 STJ 对照：b\Program.cs 发布后用 bs.exe 保护，普通版和保护版各运行一次，比较往返结果；
 #      修订 4 加 NS 组（只读基类，判定）、V-2 组（set 方法的崩溃范围，只记录，spec 15.11）和 V-3 组（第二轮，只记录，spec 15.12）
 #   R  只读：输入的 SHA256 与文件列表前后不变；--out 位于输入文件夹之内 → 64 且不写文件
@@ -632,6 +632,8 @@ try {
     if ($xOk) { $rX1 = Invoke-Tool @($dllUses, '--out', $repX1) }
     $xU = Get-Block (Parse-Report (Read-Text $repX1)) 'UsesAvalonia.dll'
     Check 'X' 'X1 引用了 Avalonia.Stub 的 DLL（文件名不以 Avalonia 开头）：段落里有提示行' (($null -ne $xU) -and $xU.AvNote) (Get-StepNote $rX1 $xOk 'X 组假程序集（SETUP-3）')
+    $textX1 = Read-Text $repX1
+    Check 'X' 'X6 提示行写作"本段列出的非公开类型"，不写"上面列出的"（spec 15.5）' (($textX1 -match '本段列出的非公开类型若被绑定') -and ($textX1 -notmatch '上面列出的')) (Get-StepNote $rX1 $xOk 'X 组假程序集（SETUP-3）')
 
     $repX2 = Join-Path $work 'r_x2.txt'
     $rX2 = $null

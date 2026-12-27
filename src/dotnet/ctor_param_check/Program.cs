@@ -29,7 +29,7 @@ internal static class Program
     private const string NoTarget = "（未标注）";
     private const string AvaloniaRule = @"^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z";
     private const string AvaloniaAssemblyPrefix = "Avalonia";
-    private const string AvaloniaHint = "提示: 本程序集引用了 Avalonia。Avalonia 的数据绑定可能用反射读取公开属性；本工具不读取 XAML，无法判断哪些类型被绑定。上面列出的非公开类型若被绑定，同样可能受影响（未测）。";
+    private const string AvaloniaHint = "提示: 本程序集引用了 Avalonia。Avalonia 的数据绑定可能用反射读取公开属性；本工具不读取 XAML，无法判断哪些类型被绑定。本段列出的非公开类型若被绑定，同样可能受影响（未测）。";
     private static readonly Regex AvaloniaNamespace = new Regex(AvaloniaRule);
     private const string AnonymousPrefix = "<>f__AnonymousType";
     private const string Net8Prefix = ".NETCoreApp,Version=v8.";

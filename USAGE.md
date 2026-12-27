@@ -541,7 +541,7 @@ dist\ctor_param_check.exe .\protected --out .\cpc-report.txt
 - 原生 DLL 不是托管程序集，单个输入时返回 65，文件夹模式下跳过。
 - 结果只对检查时的文件有效；检查期间文件被改动时返回 70。
 
-**已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 135 PASS，0 FAIL，1 NOT RUN（E14，按决定保持）（2026-12-27，嵌套类有效可见性修复之后；2026-12-25 为 126 PASS）。规格见 `src/dotnet/ctor_param_check/spec.md`。
+**已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 136 PASS，0 FAIL，1 NOT RUN（E14，按决定保持）（2026-12-27，提示行改字（X6）之后；改字前为 135 PASS，嵌套类有效可见性修复之后；2026-12-25 为 126 PASS）。规格见 `src/dotnet/ctor_param_check/spec.md`。
 
 ## 18. 只读检查：platform_scan
 
