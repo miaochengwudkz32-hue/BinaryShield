@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -155,7 +156,7 @@ internal static class Program
             // 标准输出写不出去（例如管道已关闭）→ 73
             try
             {
-                WriteAll(Console.OpenStandardOutput(), text);
+                WriteStdout(text);
             }
             catch (Exception)
             {
@@ -547,6 +548,37 @@ internal static class Program
         byte[] bytes = new UTF8Encoding(false).GetBytes(text);
         s.Write(bytes, 0, bytes.Length);
         s.Flush();
+    }
+
+    // 标准输出：直接调用 WriteFile，写失败时抛出异常，调用方返回退出码 73（spec 第 5 节）。
+    // Console.OpenStandardOutput() 会忽略管道已关闭时的写入错误（2026-12-27 实测：读端关闭后仍退出码 0，报告丢失），所以这里不用它。
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool WriteFile(IntPtr hFile, byte[] lpBuffer, uint nNumberOfBytesToWrite, out uint lpNumberOfBytesWritten, IntPtr lpOverlapped);
+
+    private static void WriteStdout(string text)
+    {
+        const int StdOutputHandle = -11;
+        IntPtr handle = GetStdHandle(StdOutputHandle);
+        if (handle == IntPtr.Zero || handle == new IntPtr(-1)) throw new IOException("没有标准输出");
+        byte[] bytes = new UTF8Encoding(false).GetBytes(text);
+        int done = 0;
+        while (done < bytes.Length)
+        {
+            int n = Math.Min(65536, bytes.Length - done);
+            byte[] part = new byte[n];
+            Buffer.BlockCopy(bytes, done, part, 0, n);
+            uint written;
+            bool ok = WriteFile(handle, part, (uint)n, out written, IntPtr.Zero);
+            if (!ok || written == 0)
+            {
+                int error = Marshal.GetLastWin32Error();
+                throw new IOException("WriteFile 失败（错误码 " + error + "）");
+            }
+            done += (int)written;
+        }
     }
 
     private sealed class Finding

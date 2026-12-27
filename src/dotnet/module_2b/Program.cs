@@ -15,7 +15,7 @@
 //         | 64 用法错误 / 输出目录非空或与输入重叠 / 缺少路由所需参数
 //         | 65 非托管、框架不受支持，或输入是自包含发布（目录，或位于自包含目录中的单个 DLL），或 *.runtimeconfig.json 无法读取
 //         | 66 文件缺失 | 70 内部步骤失败 | 73 无法写入
-//         | 75 外部工具失败：ConfuserEx2 或 Obfuscar 非 0；任何子工具（1A、2A、1C、4A、Obfuscar）超时或无法启动（N-T6）；
+//         | 75 外部工具失败：ConfuserEx2 或 Obfuscar 非 0；任何子工具（1A、2A、1C、4A、Obfuscar）超时或无法启动；
 //           复核的 1A 超时或无法启动；ConfuserEx2 步骤失败
 //
 // 兼容性: 用 .NET Framework 自带 csc（C# 5）编译，不用字符串插值、?. 等新语法。
@@ -171,7 +171,7 @@ namespace BinaryShield.Module2B
             CheckFiles(binDir, RequiredTools);
             if (vmPath != null) CheckFiles(binDir, VmRequiredTools);   // 4A 的运行文件（18.2）
 
-            // 自包含发布不受支持（N-S1）。单个 DLL 位于自包含目录中时同样拒绝（N-S2，2026-12-24）。
+            // 自包含发布不受支持。单个 DLL 位于自包含目录中时同样拒绝（2026-12-24）。
             string scMarkerSingle = FindSelfContainedMarker(inputDir);
             if (scMarkerSingle != null)
                 throw new Fail(65, "输入所在目录是自包含发布（" + scMarkerSingle + " 含 includedFrameworks），不受支持。请改用框架依赖发布（dotnet publish，不加 --self-contained）后再保护。");
@@ -232,7 +232,7 @@ namespace BinaryShield.Module2B
                 long c = RunTool(Path.Combine(binDir, "module_1a.exe"), Quote(f) + " " + Quote(json), tmp, true, out output);
                 if (c == ToolTimedOut || c == ToolStartFailed)
                 {
-                    // 这一项没有检查出结果：只写 WARN，不影响保护结果与退出码（N-W1，2026-12-24）。
+                    // 这一项没有检查出结果：只写 WARN，不影响保护结果与退出码（2026-12-24）。
                     Console.Error.WriteLine("WARN: 无法检查 " + name + "（1A " + (c == ToolTimedOut ? "超时" : "无法启动") + "），不知道它是否为托管程序。");
                     continue;
                 }
@@ -278,7 +278,7 @@ namespace BinaryShield.Module2B
             if (code == 3) throw new Fail(3, "复核有 FAIL，详见 " + Path.Combine(outPath, "bs-report.json"));
             if (c1c == ToolTimedOut)
             {
-                RemoveProtected(Path.Combine(outPath, "protected"));   // 1C 没有完成：不留下未经验证的输出（N-T4 规则）
+                RemoveProtected(Path.Combine(outPath, "protected"));   // 1C 没有完成：不留下未经验证的输出（同复核超时的处理）
                 throw new Fail(75, "1C 超时（超过 " + ToolTimeoutMs + " 毫秒），已结束进程树。");
             }
             if (c1c == ToolStartFailed)
@@ -292,7 +292,7 @@ namespace BinaryShield.Module2B
 
         // 1C 的退出码直接映射。1C 的 70 有两种来源：1A/1B 失败（仍是我们的问题，70），
         // 或 ConfuserEx2 步骤失败（外部工具，75）。只有 1A、1B 都成功、ConfuserEx2 非 0 时才映射为 75。
-        // 超时与无法启动（ToolTimedOut、ToolStartFailed）映射为 75（N-T5、N-T6）；RouteNetFx 单独写出原因。
+        // 超时与无法启动（ToolTimedOut、ToolStartFailed）映射为 75；RouteNetFx 单独写出原因。
         private static int MapNetFxExit(long c, IDictionary rep1c)
         {
             if (c == ToolTimedOut || c == ToolStartFailed) return 75;
@@ -421,12 +421,12 @@ namespace BinaryShield.Module2B
                 Quote(protTarget) + " " + Quote(manifestProt), workDir, true, out output);
             if (c1aProt == ToolTimedOut)
             {
-                RemoveProtected(protDir);   // N-T4：复核没有完成，不留下未经复核的 out\protected（out\work 保留）
+                RemoveProtected(protDir);   // 复核没有完成，不留下未经复核的 out\protected（out\work 保留）
                 throw new Fail(75, "复核时 1A 超时（保护后的程序）。\n" + Tail(output));
             }
             if (c1aProt == ToolStartFailed)
             {
-                RemoveProtected(protDir);   // 复核的 1A 无法启动：处理同超时（N-T4 规则，N-T5、N-T6）
+                RemoveProtected(protDir);   // 复核的 1A 无法启动：处理同超时（同复核超时的处理）
                 throw new Fail(75, "复核时 1A 无法启动（保护后的程序）。\n" + Tail(output));
             }
             IDictionary inM = ReadJsonDict(manifest);
@@ -533,7 +533,7 @@ namespace BinaryShield.Module2B
             CheckFiles(binDir, DirRequiredTools);
             if (Directory.GetFiles(inputDir, "*.dll").Length == 0)
                 throw new Fail(65, "输入目录顶层没有 *.dll: " + inputDir);
-            // 自包含发布不受支持（spec 17.1，决定 N-S1）：在创建 --out 与运行 2A 之前拒绝。
+            // 自包含发布不受支持（spec 17.1）：在创建 --out 与运行 2A 之前拒绝。
             string scMarker = FindSelfContainedMarker(inputDir);
             if (scMarker != null)
                 throw new Fail(65, "输入目录是自包含发布（" + scMarker + " 含 includedFrameworks），不受支持。请改用框架依赖发布（dotnet publish，不加 --self-contained）后再保护。");
@@ -563,7 +563,7 @@ namespace BinaryShield.Module2B
         }
 
         // 自包含发布的 runtimeconfig.json 在 runtimeOptions 中含 includedFrameworks（框架依赖发布含 frameworks）。
-        // 返回第一个含该键的文件名；没有则返回 null。无法读取或解析的 *.runtimeconfig.json 以 65 拒绝（N-S3，2026-12-24）：
+        // 返回第一个含该键的文件名；没有则返回 null。无法读取或解析的 *.runtimeconfig.json 以 65 拒绝（2026-12-24）：
         // 不能判断它是不是自包含发布，所以不继续。
         private static string FindSelfContainedMarker(string dir)
         {
@@ -684,12 +684,12 @@ namespace BinaryShield.Module2B
                 long c10 = RunTool(module1a, Quote(Path.Combine(protDir, name)) + " " + Quote(json), workDir, true, out out10);
                 if (c10 == ToolTimedOut)
                 {
-                    RemoveProtected(protDir);   // N-T4：复核没有完成，不留下未经复核的 out\protected（out\work 保留）
+                    RemoveProtected(protDir);   // 复核没有完成，不留下未经复核的 out\protected（out\work 保留）
                     throw new Fail(75, "复核时 1A 超时（" + name + "）。\n" + Tail(out10));
                 }
                 if (c10 == ToolStartFailed)
                 {
-                    RemoveProtected(protDir);   // 复核的 1A 无法启动：处理同超时（N-T4 规则，N-T5、N-T6）
+                    RemoveProtected(protDir);   // 复核的 1A 无法启动：处理同超时（同复核超时的处理）
                     throw new Fail(75, "复核时 1A 无法启动（" + name + "）。\n" + Tail(out10));
                 }
                 outMan[name] = c10 == 0 ? TryReadJsonDict(json) : null;
@@ -998,7 +998,7 @@ namespace BinaryShield.Module2B
             }
             if (c1aVm == ToolStartFailed)
             {
-                MoveAsObfuscarOnly(protDir, workDir);   // 复核的 1A 无法启动：处理同超时（N-T5、N-T6）
+                MoveAsObfuscarOnly(protDir, workDir);   // 复核的 1A 无法启动：处理同超时
                 throw new Fail(75, "复核时 1A 无法启动（虚拟化后的程序）。\n" + Tail(output));
             }
             IDictionary mVm = c1aVm == 0 ? TryReadJsonDict(manifestVm) : null;
@@ -1249,7 +1249,7 @@ namespace BinaryShield.Module2B
             checks.Add(c);
         }
 
-        // 报告中的步骤值：子进程的退出码；超时与无法启动写成文字，不与退出码混淆（N-T6）。
+        // 报告中的步骤值：子进程的退出码；超时与无法启动写成文字，不与退出码混淆。
         private static object StepValue(long c)
         {
             if (c == ToolStartFailed) return "start-failed";
@@ -1350,9 +1350,9 @@ namespace BinaryShield.Module2B
             return defaultMs;
         }
 
-        // RunTool 的返回值：子进程的退出码，或下面两个特殊值（N-T6，2026-12-24）。
+        // RunTool 的返回值：子进程的退出码，或下面两个特殊值（2026-12-24）。
         // 子进程自己返回 -1 或 -2 时，那是普通的退出码，不会与这两个值混淆。
-        // 哨兵值不在 int 范围内（子进程退出码是 int；真实的 0x80000000、0x80000001 不会再与哨兵相等，N-SENT，2026-12-24）。
+        // 哨兵值不在 int 范围内（子进程退出码是 int；真实的 0x80000000、0x80000001 不会再与哨兵相等，2026-12-24）。
         private const long ToolStartFailed = long.MinValue;   // 无法启动：路径不存在、不是可执行文件、系统拒绝启动等
         private const long ToolTimedOut = long.MinValue + 1;  // 超过 ToolTimeoutMs；进程树已结束
 
@@ -1435,7 +1435,7 @@ namespace BinaryShield.Module2B
 
         // 先用 taskkill 结束整棵进程树；失败时退回到只结束本进程。
         // taskkill 的输出用不到：异步读取并丢弃。不用 ReadToEnd，它在 taskkill 挂住时会一直等。
-        // 等待有上限（DrainTimeoutMs）：超时后不再等，也不结束 taskkill（N-KT，2026-12-23）。
+        // 等待有上限（DrainTimeoutMs）：超时后不再等，也不结束 taskkill（2026-12-23）。
         private static void KillTree(Process p)
         {
             try
@@ -1502,7 +1502,7 @@ namespace BinaryShield.Module2B
             catch (Exception ex) { Console.Error.WriteLine("WARN: 无法删除中间目录 " + workDir + "（" + ex.Message + "），请手动删除。"); }
         }
 
-        // N-T4（2026-12-23）：复核超时（退出码 75）时删除 out\protected。复核没有完成，输出不应留在发布位置。
+        // 2026-12-23 起：复核超时（退出码 75）时删除 out\protected。复核没有完成，输出不应留在发布位置。
         // 没有数据丢失：Obfuscar 的输出仍在 out\work\protected\，输入副本在 out\work\in\；out\work 保留供排查。
         // 调用前 out 已确认为空或不存在（Protect 检查），所以 out\protected 只可能由本次运行创建。
         private static void RemoveProtected(string protDir)

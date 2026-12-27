@@ -355,7 +355,7 @@ bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\run2" --obfuscar "C:\t
 | 73 | 无法写入 |
 | 75 | 外部工具失败（ConfuserEx2、Obfuscar 或 4A 返回非 0）；任何工具（1A、2A、1C、4A、Obfuscar）超时或无法启动（2026-12-24 起，无法启动与超时都是 75）；复核的 1A 超时或无法启动 |
 
-**自包含发布不受支持**（2026-12-23 起，N-S1；2026-12-24 起单个 DLL 也适用，N-S2）：输入目录的顶层 `*.runtimeconfig.json` 含 `includedFrameworks`，或单个 DLL 位于这样的目录中时，退出码 65，不写输出。请改用框架依赖发布（`dotnet publish`，不加 `--self-contained`）。
+**自包含发布不受支持**（2026-12-23 起；2026-12-24 起单个 DLL 也适用）：输入目录的顶层 `*.runtimeconfig.json` 含 `includedFrameworks`，或单个 DLL 位于这样的目录中时，退出码 65，不写输出。请改用框架依赖发布（`dotnet publish`，不加 `--self-contained`）。
 
 **已验证**（2026-12-21，测试程序）：`analyze` 返回 0；无参数、缺 `--out`、.NET 8 缺 `--obfuscar` 都返回 64；对一个 .NET 8 测试程序执行 `protect` 返回 0，并生成 `protected\` 与 `bs-report.json`，`work\` 按默认删除。.NET Framework 路线由 2B 基准 F2 覆盖。2026-12-21 的基准全部通过：单文件 R/E/F 共 42 项，目录模式共 58 项（DV 的 UI 运行未执行）。
 

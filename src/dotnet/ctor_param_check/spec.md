@@ -709,3 +709,98 @@ I-1（接口的内层属性）、V-1b、H/N/L 组与预测一致。G-1 只记录
 
 **未覆盖或未做**：
 - protected 嵌套类放在 internal 外层里：代码路径与公开嵌套类相同（`IsObfPublic` 对所有外层生效），但没有单独的固定装置。
+
+### 15.15 SkipType 探针（2026-12-27）
+
+**状态：探针已完成并记录。工具代码（`Program.cs`）、module_2a 和 B 组的判定没有改动。** 脚本：`tests\benchmarks\probe_skiptype.ps1`（只输出，不判定 PASS/FAIL；退出码 0 = 探针已运行）。
+
+**问题**：Obfuscar 的 `SkipType` 能否让非公开类型不受 `HidePrivateApi` 的影响，从而修复 STJ 往返失败？如果能，它可以作为 2A 的配置级替代，而不必改规则。
+
+**方法**（不改工具代码）：B 组 STJ 程序（与基准相同的源文件）发布后，用 module_2a 生成配置（与 bs.exe 相同），再手工加入 `<SkipType>` 元素，用同一个 Obfuscar 3.0.0-beta.22 运行，然后逐行比较 53 个 CASE 与普通版的输出。`SkipType` 的属性名（`skipFields`、`skipMethods`、`skipProperties`、`skipEvents`）取自 `dist\obfuscar\Obfuscar.dll` 的字符串表（该文件含 `SkipType`；`GlobalTools.dll` 只是启动器，不含这些字符串）。
+
+**结果**（53 个用例。"原名保留"：53 个非公开类型中，保护版仍用原名的数量。"相同"：与普通版输出逐字相同的用例数）：
+
+| 变体 | 原名保留 | 相同 |
+|---|---|---|
+| 对照：2A 配置，无 SkipType | 3 / 53 | 25 / 53 |
+| name-only：每个非有效公开类型一条 `name="全名"` | 51 / 53 | 25 / 53 |
+| flags4：name-only + skipFields、skipMethods、skipProperties、skipEvents 都为 true | 51 / 53 | 37 / 53 |
+| 只加 skipMethods = true | 51 / 53 | 25 / 53 |
+| 只加 skipProperties = true | 51 / 53 | 30 / 53 |
+| flags4 + 嵌套基类的短名 | 53 / 53 | 41 / 53 |
+| 上一行 + 受保护（family）嵌套类的全名和短名 + 公开类 `CtorCheck.Fixture.AnnotatedInternal` | 53 / 53 | 42 / 53 |
+
+**发现**：
+1. name-only 能阻止改名（51/53），但没有修好任何一个 STJ 用例。`HidePrivateApi` 对成员的改动（访问器的可见性和名字）仍然生效。
+2. 成员属性只对**全名**匹配的类型生效。Mapping.txt（Obfuscar 的改名对照表）中，`CtorCheck.Fixture.Pt`、`CtorCheck.Edge.OuterPP/PP`、`CtorCheck.Fixture.OuterInt2/PubInner` 的访问器都标为 `skipped: skip by property`。加上四个成员属性后，12 个用例恢复为普通版结果：H 类中的 10 个（H-OnlyParam、H-AnonProps、H-IntRec、H-Box、H-Pt、H-NestedInternal、H-PubInnerInInternal、H-MidRisk、H-InternalPropsOnly、H-GetOnlyProp）、G-1（字段名）和 V3-T3。
+3. 被其它类型当作基类的嵌套类，在 Mapping.txt 中只以**短名**出现（已核对 SI、NBaseI、BaseC、AvBase）。用全名写 SkipType 时它们不匹配（Mapping.txt 中没有以全名出现的跳过行）；它们的访问器仍被改名为 `A`，成员属性也不生效。加入短名后，它们被 `skipped: type rule` 跳过，S-I-3、S-I-4、NS-3、NS-5 恢复。Obfuscar 为什么对基类使用短名，未查源码。
+4. 剩下 11 个用例没有修好：C-1a 至 C-1e（5 个，FAIL）和 S-PI-1/2、S-P-1/2、S-I-1/2（6 个，INFO）。全部是 `create:MissingMethodException`，发生在**公开外层类**的工厂方法里（`new X { Name = ... }`，调用的是嵌套基类的 set 访问器）。用 dnlib 读取保护版的 IL 证实：`CtorCheck.Probe.OuterS::MakeSI` 中的 `callvirt CtorCheck.Probe.OuterS/SI::set_Name` 仍引用旧名 `set_Name`，而 `SI` 的访问器在保护版中已改名为 `A`。即调用处没有被改写。同一个 `SI` 在 `Main` 中被设置时（S-I-3、S-I-4）结果正常。C-1a（`BaseC::set_Name`）、C-1d（`BaseV::set_Name`）、C-1e（`AvBase::set_Name`）的调用处也都引用旧名。C-1b、C-1c 只看了失败的异常类型，没有逐个核对 IL。
+5. 与已知限制一致（`src\dotnet\module_2a\spec.md` 第 14.5 和 14.10 节，Avalonia 规则的覆盖范围）：`AvBase` 位于 `Avalonia.Fake` 命名空间，但 Mapping.txt 中它的跳过原因是 KeepPublicApi，不是 SkipNamespace 规则，它的访问器被改名。即 Avalonia 规则没有覆盖这个嵌套类的成员。原因（Obfuscar 对嵌套类如何应用 SkipNamespace）未查源码。
+6. 保护的代价：最好的变体保留了全部 53 个非公开类型的名字，它们的成员名（访问器、字段、构造函数参数名）也不再被改动。改名保护在这些类型上不再生效（字符串隐藏没有单独测量）。
+
+**结论**：不建议把 `SkipType` 写进 2A。name-only 没有用。成员属性只对全名匹配的类型有效，而基类只能靠短名匹配，成员属性对它们不生效。剩下的 11 个失败来自公开外层类的调用处没有被改写，`SkipType` 的配置项改不了这一点。若要解决，需要在 Obfuscar 层面处理（例如调用处改写，或改用 `[Obfuscation]` 特性）。这需要单独决定，不属于本探针的范围。
+
+**未做**：没有测试 `[Obfuscation]` 特性；没有查 Obfuscar 源码（短名匹配、调用处不改写的原因）；没有改 B 组程序和基准的判定（第 15.16 节的探针另行记录）。
+
+### 15.16 STJ 未测项探针（2026-12-27）
+
+**状态：预测已写定（运行前）；探针已加入 B 组（只记录，INFO，不判定）；已运行（2026-12-27），结果见下文。** 工具代码（`Program.cs`）没有改。
+
+**问题**：第 15.13 节和第 15.12 节第 3 点列出的未测项：
+- (a) 非公开嵌套类的 get 访问器和普通方法，从外层类调用时是否崩溃；
+- (b) 外层类直接读取或调用非公开嵌套类的成员（不经反射）；
+- (c) 字段：`JsonSerializerOptions.IncludeFields = true` 时，公开字段在普通版和保护版中的 JSON 名字。
+不引入 Newtonsoft.Json（它不在 dependencies.md 中，需要你确认）。
+
+**新增的测试输入**（`b\Probes.cs` 的 `OuterW2`，与 `b\Program.cs` 的 W2、G-2、G-3 行）：
+
+| 编号 | 调用方 | 被访问的成员 | 普通版预测 | 保护版预测（推断，未测） |
+|---|---|---|---|---|
+| W2-G1-ReadIntGet | 公开外层类的方法 | 内部嵌套类 `IntGet.Name`（get） | OK `"ann"` | FAIL `create:MissingMethodException` |
+| W2-M1-CallIntGet | 公开外层类的方法 | 内部嵌套类 `IntGet.Greet()`（普通方法） | OK `"hi"` | FAIL `create:MissingMethodException` |
+| W2-G2-ReadProtGet | 公开外层类的方法 | 受保护嵌套类 `ProtGet.Name`（get） | OK `"ann"` | FAIL `create:MissingMethodException` |
+| W2-M2-CallProtGet | 公开外层类的方法 | 受保护嵌套类 `ProtGet.Greet()` | OK `"hi"` | FAIL `create:MissingMethodException` |
+| W2-S1-SetIntSet | 公开外层类的方法 | 内部嵌套类 `IntSet.Name`（set，非基类） | OK `{"Name":"ann"}` | FAIL `create:MissingMethodException` |
+| W2-S2-SetProtSet | 公开外层类的方法 | 受保护嵌套类 `ProtSet.Name`（set，非基类） | OK `{"Name":"ann"}` | FAIL `create:MissingMethodException` |
+| W2-T1-IntGetOnly | Main（序列化，不反序列化） | 内部嵌套类 `IntGetOnly.Name`（只读公开属性） | OK `{"Name":"ann"}` | OK `{}`（静默丢失，同 H-GetOnlyProp） |
+| G-2-PubField | Main（`IncludeFields = true`） | 公开类 `PubFieldDto.F`（公开字段） | OK `{"F":2}` | OK `{"F":2}`（KeepPublicApi 保留公开成员名） |
+| G-3-IntNestedField | Main（`IncludeFields = true`） | 内部嵌套类 `IntNestedFieldDto.F`（公开字段） | OK `{"F":2}` | OK `{"A":2}`（字段改名，同 G-1） |
+
+判读（运行前写定）：
+- W2-S1 或 W2-S2 为 OK：只有基类的 set 会崩溃（15.12 的假设成立），外层类调用非基类的 set 不崩溃。
+- W2-S1、W2-S2、W2-G1、W2-M1 都是 FAIL：问题在公开外层类的调用处，与是否为基类无关（与 15.15 第 4 点的解释一致）。
+- W2-G1 或 W2-M1 为 OK 而 W2-S1 为 FAIL：get 和普通方法不受影响，只有 set 会崩溃。
+- G-3 的保护版不是 `{"A":2}`：内部嵌套类的字段不被改名，与顶层内部类（G-1）不同。
+
+**结果**（2026-12-27 运行，`tests\benchmarks\test_ctor_param_check.ps1`）：B0-3、B0-4 PASS（各 62 行 CASE，含 30 个 INFO）；整个基准 FAIL 0，NOT RUN 1（E14，与以前相同；退出码 1 只来自 E14）。B 组 37/37 PASS，与以前相同。
+
+| 编号 | 普通版（实测） | 保护版（实测） | 预测（保护版） | 符合 |
+|---|---|---|---|---|
+| W2-G1-ReadIntGet | OK `"ann"` | OK `"ann"` | FAIL | 否 |
+| W2-M1-CallIntGet | OK `"hi"` | OK `"hi"` | FAIL | 否 |
+| W2-G2-ReadProtGet | OK `"ann"` | OK `"ann"` | FAIL | 否 |
+| W2-M2-CallProtGet | OK `"hi"` | OK `"hi"` | FAIL | 否 |
+| W2-S1-SetIntSet | OK `{"Name":"ann"}` | OK `{}`（没有崩溃，但属性丢失） | FAIL | 否 |
+| W2-S2-SetProtSet | OK `{"Name":"ann"}` | OK `{"Name":"ann"}` | FAIL | 否 |
+| W2-T1-IntGetOnly | OK `{"Name":"ann"}` | FAIL `NotSupportedException`（创建成功，序列化时抛出） | OK `{}` | 否 |
+| G-2-PubField | OK `{"F":2}` | OK `{"F":2}` | 同普通版 | 是 |
+| G-3-IntNestedField | OK `{"F":2}` | OK `{"A":2}` | `{"A":2}` | 是 |
+
+判读（按运行前写定的规则）：
+- 规则 1（W2-S1 或 W2-S2 为 OK）：成立，两者都为 OK。外层类调用非基类的 set 不崩溃。崩溃限于基类的 set（与 15.15 第 4 点一致）。15.12 第 5 点的"崩溃的条件"写的是"非公开嵌套类"，没有区分基类；本节结果说明它需要限定为基类。预测时写的"15.12 的假设"指的也是这个限定。
+- 规则 2（W2-S1、W2-S2、W2-G1、W2-M1 都为 FAIL）：不成立。
+- 规则 3（W2-G1 或 W2-M1 为 OK，而 W2-S1 为 FAIL）：条件不成立，W2-S1 为 OK。但 W2-S1 的保护版输出是 `{}`，即 set 没有崩溃，属性却丢了。
+- 规则 4（G-3 的保护版不是 `{"A":2}`）：不成立。内部嵌套类的公开字段也被改名，与顶层内部类（G-1）相同。
+
+预测的失误（7 项中的 7 项）：(a) 把 15.15 第 4 点的失败（基类的 set 调用处没有改写）推广到了所有非公开嵌套类，没有区分基类；(b) W2-T1 的预测漏掉了 `IntGetOnly` 有参数构造函数这一点。G-2、G-3 的预测对。
+
+新发现（只写已测的内容）：
+1. 外层公开类直接调用非基类嵌套类的 get 访问器、普通方法和 set 访问器，不论嵌套类是内部的还是受保护的，保护版都没有崩溃（W2-G1、M1、G2、M2、S1、S2）。基类的 get 和普通方法没有测。
+2. 非基类的内部嵌套类，它的公开属性在保护版序列化后变成 `{}`（W2-S1）。没有异常，所以是静默丢失，与 15.12 第 5 点的 V3-T3 相同（STJ 输出丢失属性）。
+3. 内部嵌套类带参数构造函数、只做序列化时，保护版抛出 `NotSupportedException`（W2-T1）。H 组的用例都是往返测试，之前没有单独看到序列化时抛出。异常信息没有读取，原因未核对。推断是本工具检查的情形（非公开类型的带参数构造函数，参数名被清除），但没有验证。
+4. 内部嵌套类的公开字段被改名（G-3，`F` 变成 `A`），数据保留，但 JSON 字段名变了；与顶层内部类（G-1）相同。公开类的公开字段不改名（G-2）。
+5. 受保护（family）嵌套类的成员没有被隐藏或改名（W2-S2 的输出与普通版相同）。
+
+对工具和 2A：没有改。工具代码（`Program.cs`）没有改。W2-T1 说明"有参数构造函数的非公开类型"的风险也可能出现在只序列化的情况；`ctor_param_check` 的说明目前是否只写了反序列化，没有检查。2A 的配置没有新的解决办法，15.15 的结论不变。
+
+**未做**：基类的 get 访问器和普通方法没有测；W2-T1 的异常信息没有读取，原因没有核对；没有测 Newtonsoft.Json（不在 dependencies.md 中，需要你确认）；没有单独做红跑（探针只增加 INFO 行和用例计数，B0-3 和 B0-4 的计数从 53 改为 62）。

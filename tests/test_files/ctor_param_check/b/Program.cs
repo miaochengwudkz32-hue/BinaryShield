@@ -96,6 +96,18 @@ namespace CtorCheck.Harness
             RunInfoF("V3-N3", () => { V3Outer.V3Nested n = new V3Outer.V3Nested(); n.SetSelf("ann"); return n; });
             RunInfoF("V3-G1", () => V3GetOuter.ReadNested());
             RunInfoF("V3-M1", () => V3MethOuter.CallNested());
+
+            // 修订 5（spec 15.16）：W2 组（外层公开类直接读取或调用非公开嵌套类的成员，不经反射）、G-2 和 G-3（字段，IncludeFields = true）。
+            // 只记录（INFO），不判定。W2 的类型在 b\Probes.cs 的 OuterW2；G-2 是 PubFieldDto。
+            RunInfoF("W2-G1-ReadIntGet", () => OuterW2.ReadIntGet());
+            RunInfoF("W2-M1-CallIntGet", () => OuterW2.CallIntGet());
+            RunInfoF("W2-G2-ReadProtGet", () => OuterW2.ReadProtGet());
+            RunInfoF("W2-M2-CallProtGet", () => OuterW2.CallProtGet());
+            RunInfoF("W2-S1-SetIntSet", () => OuterW2.SetIntSet());
+            RunInfoF("W2-S2-SetProtSet", () => OuterW2.SetProtSet());
+            RunInfoF("W2-T1-IntGetOnly", () => OuterW2.MakeIntGetOnly());
+            RunInfo("G-2-PubField", new PubFieldDto());
+            RunInfo("G-3-IntNestedField", OuterW2.MakeIntNestedField());
             return 0;
         }
 

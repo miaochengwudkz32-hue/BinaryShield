@@ -17,9 +17,9 @@
 #             V10 one valid rule plus one rule that matches no method: exit 65, out\protected moved
 #             V11 two plain runs give the same vm-candidates.json (names are stable)
 #             V12 review 1A cannot start (the step-1A call renames the 1A stand-in): exit 75, review text,
-#                 out\protected not left, Obfuscar output moved to out\work\obfuscar-only (N-T6)
-#             V13 review 1A exits -1, a real exit code (--vm): exit 3, out\protected moved (N-T6)
-#   Group XV  a tool that cannot start (N-T6): XV1 4A (--vm), XV2 vm-candidates 1A, XV3 vm-candidates 4A: exit 75
+#                 out\protected not left, Obfuscar output moved to out\work\obfuscar-only
+#             V13 review 1A exits -1, a real exit code (--vm): exit 3, out\protected moved
+#   Group XV  a tool that cannot start: XV1 4A (--vm), XV2 vm-candidates 1A, XV3 vm-candidates 4A: exit 75
 #   Group CV  bs vm-candidates (spec 18.8, CV1 to CV4):
 #             CV1 exit 0; vm-candidates.json has schemaVersion "0.1" and a non-empty methods list
 #             CV2 no Avalonia or CompiledAvaloniaXaml type; no '<' or '{' in any candidate name
@@ -464,7 +464,7 @@ $v7Ok = $v7Ok -and (Test-Path -LiteralPath (Join-Path $out7 "work\obfuscar-only\
 $v7Ok = $v7Ok -and ($null -ne $repV7) -and ($repV7.exitCode -eq 75) -and $stubGone
 Check "V" "V7 module_4a never returns (BS_TOOL_TIMEOUT_MS=30000): exit 75; out\protected moved; the stand-in is gone" $v7Ok ("exit " + $rV7.Code + ", killed by watchdog " + $rV7.Killed)
 
-# ---------- V12: review 1A cannot start (--vm route; spec 18.9, N-T6) ----------
+# ---------- V12: review 1A cannot start (--vm route; spec 18.9) ----------
 # The 1A stand-in renames itself after the step-1A call (its arguments contain "manifest.json"), so the review call
 # (manifest-vm.json) cannot start: a real start failure, exit 75. The stand-in source is the same as in test_module_2b.ps1.
 $sabCs = @'
@@ -539,7 +539,7 @@ $v12Ok = $v12Ok -and (-not (Test-Path -LiteralPath (Join-Path $out12 "protected"
 $v12Ok = $v12Ok -and (Test-Path -LiteralPath (Join-Path $out12 "work\obfuscar-only\Sample.dll"))
 Check "V" "V12 review 1A cannot start (--vm): exit 75, review text, out\protected not left, Obfuscar output in work\obfuscar-only" $v12Ok ("exit " + $rV12.Code + ", killed by watchdog " + $rV12.Killed)
 
-# ---------- V13: review 1A exits -1, a real exit code (--vm route; N-T6) ----------
+# ---------- V13: review 1A exits -1, a real exit code (--vm route) ----------
 $binRev13 = New-SabBin1A "bin_rev1a_exit1"
 $out13 = Join-Path $runs "v13_review_1a_exit_minus1"
 $env:BS_PROXY_MARKER = "manifest-vm.json"
@@ -554,7 +554,7 @@ finally {
 $v13Ok = (-not $rV13.Killed) -and ($rV13.Code -eq 3) -and (-not (Test-Path -LiteralPath (Join-Path $out13 "protected"))) -and (Test-Path -LiteralPath (Join-Path $out13 "work\obfuscar-only\Sample.dll"))
 Check "V" "V13 review 1A exits -1 (a real exit code, --vm): exit 3 (review FAIL), out\protected moved to work\obfuscar-only" $v13Ok ("exit " + $rV13.Code + ", killed by watchdog " + $rV13.Killed)
 
-# ---------- XV1 to XV3: a tool that cannot start (--vm route and vm-candidates; N-T6) ----------
+# ---------- XV1 to XV3: a tool that cannot start (--vm route and vm-candidates) ----------
 $xvCant = [regex]::Unescape('\u65e0\u6cd5\u542f\u52a8')
 # XV1: the 4A step cannot start: exit 75; out\protected moved to work\obfuscar-only.
 $binXv1 = Join-Path $work "bad_4a"
@@ -563,7 +563,7 @@ Set-Content -LiteralPath (Join-Path $binXv1 "module_4a.exe") -Value "not a progr
 $outXv1 = Join-Path $runs "xv1_4a_start"
 $rXv1 = Invoke-Bounded $bs @("protect", $dll8, "--out", $outXv1, "--bin-dir", $binXv1, "--obfuscar", $ObfuscarDll, "--vm", $vmFile) 60000
 $xv1Ok = (-not $rXv1.Killed) -and ($rXv1.Code -eq 75) -and ($rXv1.Out -match ('4A.*' + $xvCant)) -and (-not (Test-Path -LiteralPath (Join-Path $outXv1 "protected"))) -and (Test-Path -LiteralPath (Join-Path $outXv1 "work\obfuscar-only\Sample.dll"))
-Check "XV" "XV1 4A cannot start (--vm): exit 75, start-failure text, out\protected moved to work\obfuscar-only (N-T6)" $xv1Ok ("exit " + $rXv1.Code + ", killed by watchdog " + $rXv1.Killed)
+Check "XV" "XV1 4A cannot start (--vm): exit 75, start-failure text, out\protected moved to work\obfuscar-only" $xv1Ok ("exit " + $rXv1.Code + ", killed by watchdog " + $rXv1.Killed)
 
 # XV2: vm-candidates, 1A cannot start: exit 75.
 $binXv2 = Join-Path $work "bad_1a_cand"
@@ -571,7 +571,7 @@ Copy-Item -LiteralPath $bin -Destination $binXv2 -Recurse
 Set-Content -LiteralPath (Join-Path $binXv2 "module_1a.exe") -Value "not a program" -Encoding ASCII
 $rXv2 = Invoke-Bounded $bs @("vm-candidates", $dll8, "--out", (Join-Path $runs "xv2_cand"), "--bin-dir", $binXv2) 60000
 $xv2Ok = (-not $rXv2.Killed) -and ($rXv2.Code -eq 75) -and ($rXv2.Out -match ('1A.*' + $xvCant))
-Check "XV" "XV2 vm-candidates, 1A cannot start: exit 75, start-failure text (N-T6)" $xv2Ok ("exit " + $rXv2.Code)
+Check "XV" "XV2 vm-candidates, 1A cannot start: exit 75, start-failure text" $xv2Ok ("exit " + $rXv2.Code)
 
 # XV3: vm-candidates, the 4A check cannot start: the 1A stand-in (marker "manifest.json") renames module_4a.exe after its call.
 $binXv3 = New-SabBin1A "bin_xv3_4a"
@@ -585,7 +585,7 @@ finally {
     Remove-Item Env:BS_PROXY_SABOTAGE -ErrorAction SilentlyContinue
 }
 $xv3Ok = (-not $rXv3.Killed) -and ($rXv3.Code -eq 75) -and ($rXv3.Out -match ('4A.*' + $xvCant))
-Check "XV" "XV3 vm-candidates, 4A cannot start (the 1A stand-in renamed module_4a.exe): exit 75, start-failure text (N-T6)" $xv3Ok ("exit " + $rXv3.Code)
+Check "XV" "XV3 vm-candidates, 4A cannot start (the 1A stand-in renamed module_4a.exe): exit 75, start-failure text" $xv3Ok ("exit " + $rXv3.Code)
 
 # ---------- summary ----------
 Write-Output ""

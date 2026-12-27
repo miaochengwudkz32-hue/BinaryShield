@@ -12,7 +12,7 @@
 #
 # 组别:
 #   SETUP  用 csc 编译测试程序集；复制原生 PE 样本（系统自带的 where.exe）；写一个损坏的 .dll；发布 ListDemo（win-x64、linux-x64）；解析器自测（样例报告，不依赖工具）
-#   A      用法和退出码（spec 第 5 节）：64、66、65、73；--out 的规则；标准输出；报告只写文件名
+#   A      用法和退出码（spec 第 5 节）：64、66、65、73（A-13 只读的 --out 文件，A-14 标准输出的管道已关闭）；70 只记录（A-15）；--out 的规则；标准输出；报告只写文件名
 #   P      P1 与 P0（spec 第 4 节）：列表里的 Windows 库（大小写、无 .dll 后缀、入口名）；列表外的库只进 P0；有 P1 时退出码仍为 0
 #   R      R1（spec 第 4 节）：成员引用、类型引用、方法签名；全名精确匹配；只声明局部变量（已知局限，INFO）；数组、ref/out、多维数组、泛型实例与泛型方法的类型参数（R-7 至 R-11，输入 RegistryArrays.dll）
 #   S      S1（spec 第 4 节）：盘符与 UNC 为中；其它含反斜杠的字符串为低；运行时拼接只看字面量；源码里的 \n 不算
@@ -99,6 +99,28 @@ function Invoke-Exe([string]$exe, [string[]]$exeArgs, [int]$timeoutMs = 600000) 
 function Invoke-Tool([string[]]$toolArgs) {
     if (-not $toolReady) { return $null }
     return (Invoke-Exe $tool $toolArgs)
+}
+
+# 标准输出的读端在进程启动后立即关闭（A-14）：工具写报告时管道已经断开。标准错误照常读取。
+function Invoke-ToolStdoutClosed([string[]]$toolArgs) {
+    if (-not $toolReady) { return $null }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $tool
+    $psi.Arguments = (@($toolArgs | ForEach-Object { '"' + $_ + '"' })) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $p.StandardOutput.Close()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(600000)) {
+        try { $p.Kill() } catch { }
+        return [pscustomobject]@{ Code = -999; Out = ''; Err = 'timeout' }
+    }
+    $p.WaitForExit()
+    return [pscustomobject]@{ Code = $p.ExitCode; Out = ''; Err = $errTask.Result }
 }
 
 function Get-ToolNote($r) {
@@ -320,6 +342,23 @@ try {
     $blkP = Get-Block (Parse-Report $textMain) 'PinvokeA.dll'
     Check 'A' 'A-11 --out 写出报告：退出码 0；标题行；段头 == PinvokeA.dll ==；SHA256 行与输入一致；目标框架行存在' (($null -ne $rMain) -and ($rMain.Code -eq 0) -and ($null -ne $textMain) -and ($textMain -match '(?m)^platform_scan 报告（只读）') -and ($null -ne $blkP) -and (Test-Line $blkP ('^SHA256:\s*' + (Get-Sha $dllP) + '\s*$')) -and (Test-Line $blkP '^目标框架:')) (Get-ToolNote $rMain)
     Check 'A' 'A-12 报告只写文件名，不写输入的绝对路径（沿用 ctor_param_check 的约定；spec 第 11 节待确认）' (($null -ne $textMain) -and (-not $textMain.Contains($work)) -and ($null -ne $blkP)) (Get-ToolNote $rMain)
+
+    # A-13：--out 指向只读文件：写入失败，退出码 73；原文件内容不变（spec 第 5 节）
+    $roDir = Join-Path $work 'readonly'
+    New-Item -ItemType Directory -Force -Path $roDir | Out-Null
+    $repRo = Join-Path $roDir 'ro.txt'
+    [IO.File]::WriteAllText($repRo, 'old report', [Text.Encoding]::ASCII)
+    Set-ItemProperty -LiteralPath $repRo -Name IsReadOnly -Value $true
+    $rA13 = Invoke-Tool @($dllP, '--out', $repRo)
+    $textRo = Read-Text $repRo
+    Check 'A' 'A-13 --out 指向只读文件：写入失败，退出码 73；原文件内容不变' (($null -ne $rA13) -and ($rA13.Code -eq 73) -and ($textRo -eq 'old report')) (Get-ToolNote $rA13)
+
+    # A-14：标准输出的管道在工具写报告之前已关闭：写出失败，退出码 73（spec 第 5 节）
+    $rA14 = Invoke-ToolStdoutClosed @($dllP)
+    Check 'A' 'A-14 标准输出的管道已关闭：写出失败，退出码 73' (($null -ne $rA14) -and ($rA14.Code -eq 73)) (Get-ToolNote $rA14)
+
+    # A-15：退出码 70（内部错误）。只记录：没有找到只靠输入文件就能确定地触发的办法
+    Info 'A' 'A-15 退出码 70（内部错误）：未覆盖，只记录' ''
 
     # P：P1 与 P0（输入：PinvokeA.dll）
     Check 'P' 'P-1 有 P1 发现时退出码仍为 0（spec 第 5 节；D5）' (($null -ne $rMain) -and ($rMain.Code -eq 0)) (Get-ToolNote $rMain)

@@ -144,4 +144,68 @@ namespace CtorCheck.Probe
 
         public static object CallNested() { return new V3MethNested().Greet(); }
     }
+
+    // W2（修订 5，spec 15.16）：外层公开类直接读取或调用非公开嵌套类的成员（不经反射）。只记录（INFO）。
+    // 非基类：没有其它类型从这些嵌套类派生，所以它们不在"基类"的情形里。
+    public class OuterW2
+    {
+        // 内部嵌套类：get 访问器和普通方法
+        internal class IntGet
+        {
+            private readonly string _n;
+            public IntGet(string n) { _n = n; }
+            public string Name { get { return _n; } }
+            public string Greet() { return "hi"; }
+        }
+
+        // 受保护嵌套类：get 访问器和普通方法
+        protected class ProtGet
+        {
+            private readonly string _n;
+            public ProtGet(string n) { _n = n; }
+            public string Name { get { return _n; } }
+            public string Greet() { return "hi"; }
+        }
+
+        // 内部嵌套类：可读写属性（由外层类设置）
+        internal class IntSet
+        {
+            public string Name { get; set; }
+        }
+
+        // 受保护嵌套类：可读写属性（由外层类设置）
+        protected class ProtSet
+        {
+            public string Name { get; set; }
+        }
+
+        // 内部嵌套类：只读公开属性（由 Main 序列化）
+        internal class IntGetOnly
+        {
+            private readonly string _n;
+            public IntGetOnly(string n) { _n = n; }
+            public string Name { get { return _n; } }
+        }
+
+        // 内部嵌套类：公开字段（G-3，IncludeFields = true）
+        internal class IntNestedFieldDto
+        {
+            public int F = 2;
+        }
+
+        public static object ReadIntGet() { return new IntGet("ann").Name; }
+        public static object CallIntGet() { return new IntGet("ann").Greet(); }
+        public static object ReadProtGet() { return new ProtGet("ann").Name; }
+        public static object CallProtGet() { return new ProtGet("ann").Greet(); }
+        public static object SetIntSet() { return new IntSet { Name = "ann" }; }
+        public static object SetProtSet() { return new ProtSet { Name = "ann" }; }
+        public static object MakeIntGetOnly() { return new IntGetOnly("ann"); }
+        public static object MakeIntNestedField() { return new IntNestedFieldDto(); }
+    }
+
+    // G-2（修订 5，spec 15.16）：公开类、公开字段（IncludeFields = true）。KeepPublicApi 应保留字段名。
+    public class PubFieldDto
+    {
+        public int F = 2;
+    }
 }
