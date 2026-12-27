@@ -325,7 +325,7 @@ internal static class Program
         {
             if (IsPublicInstanceProperty(prop)) row.PublicProps.Add(Str(prop.Name));
         }
-        // 继承的公开属性（D4 规则 2，spec 15.4）：只对声明为非公开的类型计算
+        // 继承的公开属性（D4 规则 2，spec 15.4）：只对有效可见性为非公开的类型计算（2026-12-27 起按 IsObfPublic 判断）
         row.Inherited.AddRange(ReadInherited(t));
         return row;
     }
@@ -476,13 +476,6 @@ internal static class Program
         return v == TypeAttributes.Public || v == TypeAttributes.NestedPublic || v == TypeAttributes.NestedFamily || v == TypeAttributes.NestedFamORAssem;
     }
 
-    // 声明为非公开：internal、private protected 或 private（spec 15.4 规则 2 的派生类和基类）
-    private static bool IsNonPublicDeclared(TypeAttributes attrs)
-    {
-        TypeAttributes v = attrs & TypeAttributes.VisibilityMask;
-        return v == TypeAttributes.NotPublic || v == TypeAttributes.NestedAssembly || v == TypeAttributes.NestedPrivate || v == TypeAttributes.NestedFamANDAssem;
-    }
-
     // 构造函数是否按公开处理（低组的判断）：public、protected 或 protected internal（D10）
     private static bool IsCtorPublicLike(MethodAttributes attrs)
     {
@@ -544,15 +537,16 @@ internal static class Program
         return b as TypeDef;
     }
 
-    // D4 规则 2（spec 15.4，2026-12-25 确认）：非公开派生类（声明为 internal、private protected 或 private）继承的公开实例属性，
-    // 且这些属性声明在非公开基类上。只读本 DLL 的元数据：
+    // D4 规则 2（spec 15.4，2026-12-25 确认；2026-12-27 改为有效可见性，CS0060 的嵌套例外）：非公开派生类（类型自己或任一外层类型
+    // 声明为 internal、private protected 或 private，即 !IsObfPublic）继承的公开实例属性，且这些属性声明在非公开基类上（基类同样按
+    // 有效可见性判断）。只读本 DLL 的元数据：
     // - 基类不在本 DLL 里 → 停止（规则 5）；
     // - 基类在 Avalonia 规则的命名空间里 → 它的属性不计，继续往上找（规则 4）；
     // - 派生类或较近的类声明了同名属性（override 或 new）→ 不计，以较近的声明为准（规则 6）。
     private static List<InheritedRow> ReadInherited(TypeDef t)
     {
         var result = new List<InheritedRow>();
-        if (!IsNonPublicDeclared(t.Attributes)) return result;
+        if (IsObfPublic(t)) return result;
 
         var shadow = new HashSet<string>(StringComparer.Ordinal);
         foreach (PropertyDef p in t.Properties) shadow.Add(Str(p.Name));
@@ -560,7 +554,7 @@ internal static class Program
         TypeDef cur = BaseTypeDefOf(t);
         while (cur != null && seen.Add(cur))
         {
-            bool counted = IsNonPublicDeclared(cur.Attributes) && !AvaloniaNamespace.IsMatch(Str(OuterOf(cur).Namespace));
+            bool counted = !IsObfPublic(cur) && !AvaloniaNamespace.IsMatch(Str(OuterOf(cur).Namespace));
             var names = new List<string>();
             foreach (PropertyDef p in cur.Properties)
             {

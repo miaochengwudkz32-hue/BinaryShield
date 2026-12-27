@@ -18,6 +18,8 @@
 #   V  protected internal 与 private protected（spec 15.2）；构造函数行写访问级别（D8）；protected internal 不列出（D10，修订 4）
 #   G  字段（spec 15.3）：字段不列出，不计数
 #   C  继承（spec 15.4）：修订 4 按 D10，protected internal 基类的派生类不列出；D4 规则 2（非公开派生类继承非公开基类的公开属性）留在高组并写继承行，不设继承组，汇总行不写继承数
+#   N  嵌套类的有效可见性（spec 15.4 第 2 条，2026-12-27）：n\Nested.cs 编译成 CtorCheckN.dll（SETUP-4）；
+#      internal 外层里的公开嵌套类，以及派生自非公开嵌套基类的类，按有效可见性计入规则 2（N1–N4、N6–N7 修复前应 FAIL，N5、N8 修复前后都应 PASS）
 #   X  Avalonia 提示行（spec 15.5）：只在引用了 Avalonia* 程序集、且文件名不以 Avalonia 开头的 DLL 里出现
 #   B  与 STJ 对照：b\Program.cs 发布后用 bs.exe 保护，普通版和保护版各运行一次，比较往返结果；
 #      修订 4 加 NS 组（只读基类，判定）、V-2 组（set 方法的崩溃范围，只记录，spec 15.11）和 V-3 组（第二轮，只记录，spec 15.12）
@@ -367,6 +369,20 @@ try {
     catch { $xDetail = $_.Exception.Message }
     Check 'SETUP' 'SETUP-3 编译 X 组的假程序集（Avalonia.Stub.dll、UsesAvalonia.dll、Avalonia.UsesStub.dll）' $xOk $xDetail
 
+    # SETUP-4：N 组的嵌套类固定装置（n\Nested.cs，spec 15.4 第 2 条）。用 csc 编译成 CtorCheckN.dll。
+    $outN = Join-Path $work 'out_n'
+    $dllN = Join-Path $outN 'CtorCheckN.dll'
+    $nOk = $false
+    $nDetail = '没有运行'
+    try {
+        New-Item -ItemType Directory -Force -Path $outN | Out-Null
+        $cN = Invoke-Exe $csc @('/nologo', '/target:library', ('/out:' + $dllN), (Join-Path $work 'src\n\Nested.cs'))
+        $nOk = (($cN.Code -eq 0) -and (Test-Path -LiteralPath $dllN))
+        $nDetail = ('csc 退出码 ' + $cN.Code + ' ' + (Short ($cN.Out + ' ' + $cN.Err)))
+    }
+    catch { $nDetail = $_.Exception.Message }
+    Check 'SETUP' 'SETUP-4 编译 N 组的嵌套类固定装置（n\Nested.cs → CtorCheckN.dll，spec 15.4 第 2 条）' $nOk $nDetail
+
     # ================= A 分类 =================
     $repA = Join-Path $work 'r_a.txt'
     $rA = Invoke-Tool @($dllA, '--out', $repA)
@@ -550,6 +566,65 @@ try {
     $c10Got = '报告里没有这个类型'
     if ($null -ne $idInh) { $c10Got = ('[' + $idInh.Cat + '] [' + $idInh.Vis + ']；继承行：' + $idInh.InhBase + ' / ' + ($idInh.InhProps -join ', ')) }
     Check 'C' 'C10 InhDerivedInt（非公开派生类，继承非公开基类 InhBaseInt.Name）：高，标签 [internal]，有继承行（D4 规则 2）' $c10ok ($c10Got + '；' + $edgeNote)
+
+    # ================= N 嵌套类的有效可见性（spec 15.4 第 2 条，2026-12-27）=================
+    # 固定装置 n\Nested.cs：公开嵌套类放在 internal 外层里，按有效可见性计入规则 2。
+    # 旧代码只看类型自己的声明（公开），会漏报 N1、N2、N3、N4、N6、N7；N5 和 N8 在旧代码上也通过（防止多报）。
+    $repN = Join-Path $work 'r_n.txt'
+    $rN = $null
+    if ($nOk) { $rN = Invoke-Tool @($dllN, '--out', $repN) }
+    $textN = Read-Text $repN
+    $blkN = Get-Block (Parse-Report $textN) 'CtorCheckN.dll'
+    $listedN = @()
+    if ($null -ne $blkN) { $listedN = @($blkN.Items | ForEach-Object { $_.Name }) }
+    $nNote = Get-StepNote $rN $nOk 'CtorCheckN.dll（SETUP-4）'
+
+    $n1 = Get-ItemByName $blkN 'CtorCheck.Nested.NOuter1/NDerivedNested'
+    $n1Got = '报告里没有这个类型'
+    if ($null -ne $n1) { $n1Got = ('[' + $n1.Cat + '] [' + $n1.Vis + ']；继承行：' + $n1.InhBase + ' / ' + ($n1.InhProps -join ', ')) }
+    $n1ok = (($null -ne $n1) -and ($n1.Cat -eq '高') -and ($n1.Vis -ceq 'public；外层类型非公开') -and ($n1.InhBase -ceq 'CtorCheck.Nested.NBaseTop') -and (($n1.InhProps -join ', ') -ceq 'Name'))
+    Check 'N' 'N1 NOuter1/NDerivedNested（internal 外层里的公开嵌套类，派生自 internal 基类 NBaseTop.Name）：[高]，标签 [public；外层类型非公开]，继承行声明在 NBaseTop 上' $n1ok ($n1Got + '；' + $nNote)
+
+    $n2 = Get-ItemByName $blkN 'CtorCheck.Nested.NDerivedTop'
+    $n2Got = '报告里没有这个类型'
+    if ($null -ne $n2) { $n2Got = ('[' + $n2.Cat + '] [' + $n2.Vis + ']；继承行：' + $n2.InhBase + ' / ' + ($n2.InhProps -join ', ')) }
+    $n2ok = (($null -ne $n2) -and ($n2.Cat -eq '高') -and ($n2.Vis -ceq 'internal') -and ($n2.InhBase -ceq 'CtorCheck.Nested.NOuter2/NBaseNested') -and (($n2.InhProps -join ', ') -ceq 'Count'))
+    Check 'N' 'N2 NDerivedTop（internal 顶层类，派生自 internal 外层里的公开嵌套类 NOuter2/NBaseNested.Count）：[高]，标签 [internal]，继承行声明在 NOuter2/NBaseNested 上' $n2ok ($n2Got + '；' + $nNote)
+
+    $n3 = Get-ItemByName $blkN 'CtorCheck.Nested.NOuter6/NMid6'
+    $n3Text = ''
+    $n3Got = '报告里没有这个类型'
+    if ($null -ne $n3) { $n3Text = $n3.Text; $n3Got = ('[' + $n3.Cat + '] [' + $n3.Vis + ']；公开属性：' + ($n3.Props -join ', ')) }
+    $n3ok = (($null -ne $n3) -and ($n3.Cat -eq '高') -and (($n3.Props -join ', ') -ceq 'Tag') -and $n3Text.Contains('继承的公开属性（声明在 CtorCheck.Nested.NBaseTop 上）: Name'))
+    Check 'N' 'N3 NOuter6/NMid6（internal 外层里的公开嵌套类，公开属性 Tag，派生自 NBaseTop）：[高]，公开属性 Tag，并有继承行（声明在 NBaseTop 上）: Name' $n3ok ($n3Got + '；' + $nNote)
+
+    $n4 = Get-ItemByName $blkN 'CtorCheck.Nested.NDeep6'
+    $n4Text = ''
+    $n4Got = '报告里没有这个类型'
+    if ($null -ne $n4) { $n4Text = $n4.Text; $n4Got = ('[' + $n4.Cat + '] [' + $n4.Vis + ']') }
+    $n4ok = (($null -ne $n4) -and ($n4.Cat -eq '高') -and $n4Text.Contains('继承的公开属性（声明在 CtorCheck.Nested.NOuter6/NMid6 上）: Tag') -and $n4Text.Contains('继承的公开属性（声明在 CtorCheck.Nested.NBaseTop 上）: Name'))
+    Check 'N' 'N4 NDeep6（internal 顶层类，派生自 NOuter6/NMid6）：[高]，两行继承：声明在 NOuter6/NMid6 上的 Tag，和声明在 NBaseTop 上的 Name（链上两层都计入）' $n4ok ($n4Got + '；' + $nNote)
+
+    $negN = @('CtorCheck.Nested.NDerivedFromPub', 'CtorCheck.Nested.NOuter3/NBasePub', 'CtorCheck.Nested.NOuter4/NDerivedFromPubTop', 'CtorCheck.Nested.PublicBaseTop', 'CtorCheck.Nested.NBaseNoProp', 'CtorCheck.Nested.NDerivedNoProp')
+    $negNHit = @($negN | Where-Object { $listedN -ccontains $_ })
+    $n5ok = (($null -ne $blkN) -and ($negNHit.Count -eq 0))
+    Check 'N' 'N5 负例：NDerivedFromPub、NOuter3/NBasePub、NOuter4/NDerivedFromPubTop、PublicBaseTop、NBaseNoProp、NDerivedNoProp 都不列出（基类有效公开，或基类没有公开属性）' $n5ok ($nNote + '；列出的负例: ' + ($negNHit -join ', '))
+
+    $gotN = @()
+    $lowN = @()
+    if ($null -ne $blkN) {
+        $gotN = @($blkN.Items | Where-Object { $_.Cat -eq '高' } | ForEach-Object { $_.Name } | Sort-Object)
+        $lowN = @($blkN.Items | Where-Object { $_.Cat -eq '低' })
+    }
+    $wantN = @('CtorCheck.Nested.NBaseTop', 'CtorCheck.Nested.NDeep6', 'CtorCheck.Nested.NDerivedTop', 'CtorCheck.Nested.NOuter1/NDerivedNested', 'CtorCheck.Nested.NOuter2/NBaseNested', 'CtorCheck.Nested.NOuter6/NMid6' | Sort-Object)
+    $setN = (($null -ne $blkN) -and (($gotN -join '|') -ceq ($wantN -join '|')) -and ($lowN.Count -eq 0))
+    Check 'N' 'N6 列出的集合完全一致：高 6（NBaseTop、NOuter1/NDerivedNested、NOuter2/NBaseNested、NDerivedTop、NOuter6/NMid6、NDeep6），低 0' $setN ('高: ' + ($gotN -join ', ') + '；低: ' + $lowN.Count + '；' + $nNote)
+    $sumN = $null
+    if ($null -ne $blkN) { $sumN = $blkN.Summary }
+    $sumNText = '无汇总行'
+    if ($null -ne $sumN) { $sumNText = ('高 ' + $sumN.High + '，低 ' + $sumN.Low) }
+    Check 'N' 'N7 汇总行写 "汇总: 高 6，低 0"（继承行不计数）' (($null -ne $sumN) -and ($sumN.High -eq 6) -and ($sumN.Low -eq 0)) ($sumNText + '；' + $nNote)
+    Check 'N' 'N8 工具退出码为 0' (($null -ne $rN) -and ($rN.Code -eq 0)) $nNote
 
     # ================= X Avalonia 提示行（spec 15.5）=================
     $repX1 = Join-Path $work 'r_x1.txt'

@@ -517,6 +517,7 @@ dist\ctor_param_check.exe .\protected --out .\cpc-report.txt
 
 报告按文件分段。每段开头是文件名、SHA256、目标框架，以及“目录模式下 bs.exe 会保护：是/否”。
 
+- “非公开”的判断：类型自己和它的所有外层类型都是 public、protected 或 protected internal 时才算公开。嵌套在 internal 类型里的 public 类型是非公开的，它继承的公开属性也按非公开计（2026-12-27 起）。
 - `[高]`：非公开类型，并且有带参数的构造函数，或有公开属性（包括从非公开基类继承来的公开属性，这种情况会多写一行"继承的公开属性（声明在 X 上）"）。先看这一部分。每条列出构造函数签名、它自己的访问级别、保护前的参数名，以及公开属性名。
 - `[低]`：类型本身是公开的，但有带参数的构造函数，而它既不是 public、protected 也不是 protected internal。参数名会被清空，但只有构造函数带 `[JsonConstructor]` 等特殊标记时才可能出问题。这一结论只有几个测试样例支持，且只测了 STJ。
 - `跳过（不列出）`：编译器生成的类型、委托、接口（只计有公开属性的接口），以及 Avalonia 规则（与 2A 的 `SkipNamespace` 相同）跳过的类型数量。
@@ -540,7 +541,7 @@ dist\ctor_param_check.exe .\protected --out .\cpc-report.txt
 - 原生 DLL 不是托管程序集，单个输入时返回 65，文件夹模式下跳过。
 - 结果只对检查时的文件有效；检查期间文件被改动时返回 70。
 
-**已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 126 PASS，0 FAIL，1 NOT RUN（E14，按决定保持）（2026-12-25）。规格见 `src/dotnet/ctor_param_check/spec.md`。
+**已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 135 PASS，0 FAIL，1 NOT RUN（E14，按决定保持）（2026-12-27，嵌套类有效可见性修复之后；2026-12-25 为 126 PASS）。规格见 `src/dotnet/ctor_param_check/spec.md`。
 
 ## 18. 只读检查：platform_scan
 
