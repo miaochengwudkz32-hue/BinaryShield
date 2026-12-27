@@ -23,6 +23,9 @@ internal static class Program
     private const int ExitInternal = 70;
     private const int ExitWriteFailed = 73;
 
+    // 测试开关（spec 第 5 节，基准 A-15）：环境变量为 "1" 时，检查阶段人为失败，退出码 70。正常使用不设置它。
+    private const string TestFailVariable = "BS_PLATFORM_SCAN_TEST_FAIL";
+
     // 标题以 "platform_scan 报告（只读）" 开头（spec 第 11 节）
     private const string Title = "platform_scan 报告（只读）：没有修改输入，没有运行输入中的代码";
     private const string NoTarget = "（未标注）";
@@ -279,6 +282,7 @@ internal static class Program
     // 扫描阶段：只用 dnlib 的元数据对象。发现按严重度排序（高、中、低、信息），同一严重度保持发现的先后。
     private static ModuleScan Scan(ModuleDefMD mod)
     {
+        if (Environment.GetEnvironmentVariable(TestFailVariable) == "1") throw new InvalidOperationException("测试开关（" + TestFailVariable + "）");
         var scan = new ModuleScan();
         scan.TargetFramework = TargetFrameworkOf(mod.Assembly);
         var found = new List<Finding>();

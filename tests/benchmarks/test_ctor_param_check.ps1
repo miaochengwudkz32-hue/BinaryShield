@@ -25,7 +25,7 @@
 #   B  与 STJ 对照：b\Program.cs 发布后用 bs.exe 保护，普通版和保护版各运行一次，比较往返结果；
 #      修订 4 加 NS 组（只读基类，判定）、V-2 组（set 方法的崩溃范围，只记录，spec 15.11）和 V-3 组（第二轮，只记录，spec 15.12）
 #   R  只读：输入的 SHA256 与文件列表前后不变；--out 位于输入文件夹之内 → 64 且不写文件
-#   E  退出码：66 / 65 / 0+WARN / 64 / 73；被独占锁定 → 66；E14–E16（spec 15.6）
+#   E  退出码：66 / 65 / 0+WARN / 64 / 73；被独占锁定 → 66；E14–E16（spec 15.6）；E17 标准输出的管道已关闭 → 73
 #   F  文件夹：只看第一层的 DLL；路径含空格
 #   T  目标框架："目录模式下 bs.exe 会保护"的标注（.NET 8 → 是；net6.0、netstandard2.0 → 否）
 #   D  确定性：同一输入两次运行，报告逐字节相同
@@ -99,6 +99,28 @@ function Invoke-Exe([string]$exe, [string[]]$exeArgs, [int]$timeoutMs = 600000) 
 function Invoke-Tool([string[]]$toolArgs) {
     if (-not $toolReady) { return $null }
     return (Invoke-Exe $tool $toolArgs)
+}
+
+# 标准输出的读端在进程启动后立即关闭（E17）：工具写报告时管道已经断开。标准错误照常读取。
+function Invoke-ToolStdoutClosed([string[]]$toolArgs) {
+    if (-not $toolReady) { return $null }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $tool
+    $psi.Arguments = (@($toolArgs | ForEach-Object { '"' + $_ + '"' })) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $p.StandardOutput.Close()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(600000)) {
+        try { $p.Kill() } catch { }
+        return [pscustomobject]@{ Code = -999; Out = ''; Err = 'timeout' }
+    }
+    $p.WaitForExit()
+    return [pscustomobject]@{ Code = $p.ExitCode; Out = ''; Err = $errTask.Result }
 }
 
 function Get-ToolNote($r) {
@@ -1050,6 +1072,10 @@ try {
     $rE16 = Invoke-Tool @($truncFile, '--out', $e16Out)
     $e16Text = Read-Text $e16Out
     Check 'E' 'E16 失败（截断的 DLL）：退出码 65，已有的报告文件内容不变（D9）' (($null -ne $rE16) -and ($rE16.Code -eq 65) -and ($e16Text -eq 'E16-MARKER')) (Get-ToolNote $rE16)
+
+    # E17：标准输出的管道在工具写报告之前已关闭：写出失败，退出码 73（D7，spec 15.6 (a')）
+    $rE17 = Invoke-ToolStdoutClosed @($dllA)
+    Check 'E' 'E17 标准输出的管道已关闭：退出码 73，错误输出含无法写出报告' (($null -ne $rE17) -and ($rE17.Code -eq 73) -and ($rE17.Err -like '*无法写出报告*')) (Get-ToolNote $rE17)
 
     # ================= F 文件夹 =================
     $repF1 = Join-Path $work 'r_f1.txt'

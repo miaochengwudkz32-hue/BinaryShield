@@ -12,7 +12,7 @@
 #
 # 组别:
 #   SETUP  用 csc 编译测试程序集；复制原生 PE 样本（系统自带的 where.exe）；写一个损坏的 .dll；发布 ListDemo（win-x64、linux-x64）；解析器自测（样例报告，不依赖工具）
-#   A      用法和退出码（spec 第 5 节）：64、66、65、73（A-13 只读的 --out 文件，A-14 标准输出的管道已关闭）；70 只记录（A-15）；--out 的规则；标准输出；报告只写文件名
+#   A      用法和退出码（spec 第 5 节）：64、66、65、73（A-13 只读的 --out 文件，A-14 标准输出的管道已关闭）；70 用测试开关（A-15，BS_PLATFORM_SCAN_TEST_FAIL=1）；--out 的规则；标准输出；报告只写文件名
 #   P      P1 与 P0（spec 第 4 节）：列表里的 Windows 库（大小写、无 .dll 后缀、入口名）；列表外的库只进 P0；有 P1 时退出码仍为 0
 #   R      R1（spec 第 4 节）：成员引用、类型引用、方法签名；全名精确匹配；只声明局部变量（已知局限，INFO）；数组、ref/out、多维数组、泛型实例与泛型方法的类型参数（R-7 至 R-11，输入 RegistryArrays.dll）
 #   S      S1（spec 第 4 节）：盘符与 UNC 为中；其它含反斜杠的字符串为低；运行时拼接只看字面量；源码里的 \n 不算
@@ -357,8 +357,13 @@ try {
     $rA14 = Invoke-ToolStdoutClosed @($dllP)
     Check 'A' 'A-14 标准输出的管道已关闭：写出失败，退出码 73' (($null -ne $rA14) -and ($rA14.Code -eq 73)) (Get-ToolNote $rA14)
 
-    # A-15：退出码 70（内部错误）。只记录：没有找到只靠输入文件就能确定地触发的办法
-    Info 'A' 'A-15 退出码 70（内部错误）：未覆盖，只记录' ''
+    # A-15：退出码 70（内部错误）。测试开关 BS_PLATFORM_SCAN_TEST_FAIL=1 让检查阶段人为失败（spec 第 5 节）。
+    # 只在这一次运行时设置，运行后删除；失败时不应该写出报告文件。
+    $repA15 = Join-Path $repDir 'a15.txt'
+    $env:BS_PLATFORM_SCAN_TEST_FAIL = '1'
+    try { $rA15 = Invoke-Tool @($dllP, '--out', $repA15) } finally { Remove-Item -Path Env:BS_PLATFORM_SCAN_TEST_FAIL -ErrorAction SilentlyContinue }
+    $wroteA15 = Test-Path -LiteralPath $repA15
+    Check 'A' 'A-15 测试开关 BS_PLATFORM_SCAN_TEST_FAIL=1（检查阶段失败）：退出码 70，错误输出含"内部错误"，没有写出报告文件' (($null -ne $rA15) -and ($rA15.Code -eq 70) -and ($rA15.Err -like '*内部错误*') -and (-not $wroteA15)) (Get-ToolNote $rA15)
 
     # P：P1 与 P0（输入：PinvokeA.dll）
     Check 'P' 'P-1 有 P1 发现时退出码仍为 0（spec 第 5 节；D5）' (($null -ne $rMain) -and ($rMain.Code -eq 0)) (Get-ToolNote $rMain)
