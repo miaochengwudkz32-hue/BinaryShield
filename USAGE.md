@@ -542,10 +542,94 @@ dist\ctor_param_check.exe .\protected --out .\cpc-report.txt
 
 **已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 126 PASS，0 FAIL，1 NOT RUN（E14，按决定保持）（2026-12-25）。规格见 `src/dotnet/ctor_param_check/spec.md`。
 
-## 18. 相关文件
+## 18. 只读检查：platform_scan
+
+**它做什么**：读取 .NET 程序集的元数据（不运行它），列出三类可能与平台有关的用法，供人工复核：
+
+- P1 / P0：P/Invoke（调用原生 DLL 的方法）。DLL 名在 Windows 专用库列表里的记为 `[高] P1`；其它记为 `[信息] P0`。
+- R1：方法体的指令引用了 `Microsoft.Win32` 命名空间里的注册表类型（`Registry`、`RegistryKey` 等），或方法自己的签名（参数和返回值）里有这些类型；它调用的成员的签名里有这些类型也算。记为 `[高] R1`。
+- S1：含反斜杠的字符串字面量。盘符开头（如 `C:\...`）或 UNC 路径（如 `\\服务器\...`）记为 `[中] S1`；其它记为 `[低] S1`。
+
+**为什么需要**：需要在 Linux 上运行的程序，其中 Windows 专用的 P/Invoke、注册表访问和反斜杠路径，现有的静态检查（模块 1A 和 `ctor_param_check`）都不检测，需要人工复核。这个工具把它们列出来。
+
+**它不能证明什么**：报告里的每一条只是需要人工判断的位置，不是“程序在 Linux 上会失败”的证明。它只看元数据：反射、运行时拼接出来的路径，以及 Windows 专用的 .NET API（如 WMI、`Process.Start` 启动 `.exe`）都不检查。P1 的库列表是固定的，不在列表里的 Windows 库（如 `d3d11.dll`）只会出现在 `[信息] P0` 中。
+
+它只写报告，不修改输入文件，不运行输入里的代码。`bs.exe` 不调用它。
+
+**构建**：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy.ps1
+```
+
+`deploy.ps1` 会生成 `dist\platform_scan.exe`，并把 `dnlib.dll` 放在同一目录。只想单独构建时，运行 `src\dotnet\platform_scan\build.ps1`（输出在源码目录，不入库）。
+
+**用法**：
+
+```powershell
+dist\platform_scan.exe <程序集（.dll 或 .exe）或文件夹> [--out <报告文件>]
+```
+
+- 不加 `--out`：报告打印到屏幕（标准输出）。
+- 加 `--out`：写入 UTF-8 文本文件（无 BOM）。报告文件不能是已存在的文件夹，也不能放在输入文件夹里；它的上级文件夹必须已存在（工具不会替你创建文件夹）。
+- 输入是文件夹时：只看该文件夹第一层的 `.dll` 和 `.exe`（不进子文件夹），按文件名排序。原生 DLL 和无法读取的文件会被跳过：报告里为它写一段 `== 文件名 ==`，内容是 WARN 和原因；标准错误里写一行 WARN。
+
+示例（输出是一次真实运行的结果，取自测试用的程序集 `PinvokeA.dll`，不是你的程序；`SHA256` 的值随文件变化，这里省略）：
+
+```powershell
+dist\platform_scan.exe .\protected\MyApp.dll --out .\scan-report.txt
+```
+
+```
+platform_scan 报告（只读）：没有修改输入，没有运行输入中的代码
+
+== PinvokeA.dll ==
+SHA256: ……
+目标框架: （未标注）
+[高] P1 Fix.P.Native.GetTickCount kernel32.dll
+[高] P1 Fix.P.Native.MessageBeep user32
+[高] P1 Fix.P.Native.GetCurrentProcessId KERNEL32.DLL
+[高] P1 Fix.P.Native.PutsWin msvcrt.dll，入口 puts
+[高] P1 Fix.P.Native.RegOpen advapi32.dll，入口 RegOpenKeyExW
+[信息] P0 Fix.P.Native.getpid libc
+[信息] P0 Fix.P.Native.sk_version libSkiaSharp
+[信息] P0 Fix.P.Native.NotWindows kernel32x.dll
+[信息] P0 Fix.P.Native.D3D11Stub d3d11.dll
+汇总: P1 5、P0 4、R1 0、S1 中 0 / 低 0
+```
+
+**读报告**
+
+- 每个程序集一段：文件名、SHA256、目标框架（来自元数据，没有标注时写“（未标注）”），然后是各条发现，最后是汇总行。
+- 发现按严重度排序：高、中、低、信息。P 组的依据是 DLL 名（入口名与方法名不同时，后面加上入口名）；R 组的依据是成员名或签名里的注册表类型；S 组的依据是字符串内容，用双引号括起，换行换成空格，超过 160 个字符截断。
+- 一个 P/Invoke 方法记一条；R1 每个方法最多一条；S1 每处字符串字面量记一条（同一字符串在两处出现就记两条）。
+- 汇总行不影响退出码：有发现也返回 0。
+
+**退出码**
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 扫描完成，报告已输出（有发现也是 0）。文件夹里至少有一个文件被检查 |
+| 64 | 用法错误，或 `--out` 位置不允许（指向已存在的文件夹，或在输入文件夹之内） |
+| 65 | 单个输入不是可读的托管程序集（例如原生 DLL，或损坏）；或文件夹里一个文件都没有检查（顶层没有 `.dll` 或 `.exe`，或全部被跳过）。文件夹模式下报告照常写出，里面有跳过的原因 |
+| 66 | 输入不存在；单个文件输入时无法读取（例如被独占锁定）；或文件夹无法列出。文件夹里单个无法读取的文件只会被跳过，不返回 66 |
+| 70 | 内部错误；或检查期间输入文件被改动（结果作废） |
+| 73 | 无法写出报告文件（上级文件夹不存在、写入失败，或标准输出写入失败） |
+
+**限制**
+
+- 只读元数据，不运行程序，所以不知道程序是否真的会走到这些代码。
+- 反射、动态加载、运行时拼接的路径不检查；字符串只看字面量。
+- P1 的库列表固定（见规格第 4 节）。不检查原生库本身的内容（C/C++ 代码）。
+- 结果只对检查时的文件有效；检查期间文件被改动时返回 70。
+
+**已验证**：`tests/benchmarks/test_platform_scan.ps1` 66 PASS，0 FAIL，3 INFO（2026-12-27）。规格见 `src/dotnet/platform_scan/spec.md`。
+
+## 19. 相关文件
 
 - `src/dotnet/module_1a/spec.md`、`src/dotnet/module_1b/spec.md`、`src/dotnet/module_1c/spec.md`：各模块的规格与决定点。
 - `dependencies.md`：依赖清单与校验值。
 - `src/dotnet/module_2b/spec.md`、`src/native/module_3a/spec.md`、`src/dotnet/module_4a/spec.md`：`bs.exe`、3A、4A 的规格与决定点。规格面向开发者，不是使用说明。
 - `src/dotnet/ctor_param_check/spec.md`：只读检查工具的规格（用法见第 17 节）。
+- `src/dotnet/platform_scan/spec.md`：只读检查工具的规格（用法见第 18 节）。
 - `tests/benchmarks/`：各模块的验收脚本（`powershell -ExecutionPolicy Bypass -File <脚本> -Confuser <路径>`）。

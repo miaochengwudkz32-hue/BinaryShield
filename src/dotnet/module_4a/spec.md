@@ -1,6 +1,6 @@
 # Module 4A — .NET 8 IL 虚拟化（方法体改写为自定义解释器）· 规格文档
 
-> 状态：**STEP 4 功能代码完成（2026-12-20），基准无 FAIL（53 项 PASS，0 FAIL，1 NOT RUN：F03）；D 组于 2026-12-21 用 -RunUi 运行（加入 `<Optimize>` 之前），D01–D04 全部 PASS；2026-12-23 在加入之后重跑，D01–D04 全部 PASS。** D1–D11 已按推荐确认；D12 留空；D13 (b) 已确认，`CompareTo` 排除。STEP 4 的偏离与结果见第 15 节。**已提交（48a2dd3）；STEP 6 自审完成；STEP 8 DeepSeek 完成，Opus 跳过。** 验证结果见第 14 节。
+> 状态：**STEP 4 功能代码完成（2026-12-20），基准无 FAIL（53 项 PASS，0 FAIL，1 NOT RUN：F03）；D 组于 2026-12-21 用 -RunUi 运行（加入 `<Optimize>` 之前），D01–D04 全部 PASS；2026-12-23 在加入之后重跑，D01–D04 全部 PASS。** D1–D11 已按推荐确认；D12 留空；D13 (b) 已确认，`CompareTo` 排除。STEP 4 的偏离与结果见第 15 节。**已提交；STEP 6 自审完成；STEP 8 DeepSeek 完成，Opus 跳过。** 验证结果见第 14 节。
 > 编号 `4A` 已确认（D10）。AsmResolver 已确认（D1）。
 > 用途：保护目标方自有的 .NET 8 程序。不做反调试、反篡改、反检测（同 Module 3A §1）。
 

@@ -2,7 +2,7 @@
 
 > 状态：STEP 2 基准已写（`tests/benchmarks/test_module_3a.ps1`，待确认）。STEP 3：LIEF 1.0.0 源码已下载并用 MinGW 构建，PE 解析门槛通过；反汇编门槛未通过（见第 2.2 节）。Capstone 5.0.9 已采用，门槛 2 通过（第 2.3 节）。**未写功能代码。** 安全评审报告 `security_review.md`；COFF 符号表处理第 5.2 节第 11 步；解码桩模板 `stub_template.md`（2026-11-20 复核通过；生成器约束见第 5.3 节）。
 > 依据：范围决定 C（2026-11-20，用户确认）；`CLAUDE.md` 范围已同日修改，并于同日随提交 `3104436` 入库。
-> 分支：`module-3a-spec`（2026-12-04 以快进方式合并到 `main`，合并点 `4f6bc91`）。
+> 分支：`module-3a-spec`（2026-12-04 以快进方式合并到 `main`）。
 >
 > **进入 STEP 4（写功能代码）前必须完成安全评审**（见第 9 节）。调研报告 `docs/research/native_string_protection.md` 第 5 节对选项 C 的要求。
 

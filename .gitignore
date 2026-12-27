@@ -78,3 +78,7 @@ src/dotnet/module_4a/AsmResolver*.dll
 # --- src/dotnet/ctor_param_check: build output (csc + dnlib) ---
 src/dotnet/ctor_param_check/ctor_param_check.exe
 src/dotnet/ctor_param_check/dnlib.dll
+
+# --- src/dotnet/platform_scan: build output (csc + dnlib) ---
+src/dotnet/platform_scan/platform_scan.exe
+src/dotnet/platform_scan/dnlib.dll
