@@ -13,6 +13,7 @@
 #   D4-7..D4-14（2026-12-21，用户确认）：项数少于 15，或可选头装不下 NumberOfRvaAndSizes 声明的全部项 → 65；项数为 15 与 32 位原生 PE 仍为原生（退出码 0）。
 #   N1..N2（2026-12-23）：嵌套类型的 namespace 取外层类型的命名空间，skip 按它判断（样本 tests\test_files\sample_nested_src.cs，用 csc 编译到临时目录）。
 #   P1..P4（2026-12-27，spec 第 12 节）：DLL 旁边的 PDB 损坏时，退出码 0，结果与没有 PDB 时相同（同一个 DLL，只改同名 PDB）。修复前：P1、P2、P4 失败，P3 通过。
+#   P5..P7（2026-12-28，spec 第 12 节）：内嵌 PDB、同名 .pdb 是目录、同名 .pdb 没有读权限：退出码 0，结果与没有 PDB 时相同（比较 assemblies 与 summary，不比较 input）。修复前结果见 spec 第 12.3 节。
 
 $here    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root    = (Resolve-Path (Join-Path $here '..\..')).Path
@@ -351,7 +352,8 @@ if (-not (Test-Path -LiteralPath $k32Src)) {
 Remove-Item -LiteralPath $d4Dir -Recurse -Force -ErrorAction SilentlyContinue
 
 # --- P 组（2026-12-27，spec 第 12 节）：DLL 旁边的 PDB 损坏时，退出码仍为 0，结果与没有 PDB 时相同 ---
-# 1A 只读程序集的元数据，不需要调试符号；dnlib 默认会读同名 .pdb，读到坏文件时失败。本组只改 PDB，DLL 不变。
+# 1A 只读程序集的元数据，不需要调试符号；dnlib 默认会读同名 .pdb，读到坏文件时失败。P1–P4 只改 PDB，DLL 不变。
+# P5–P7（2026-12-28）：内嵌 PDB、同名 .pdb 是目录、同名 .pdb 没有读权限。比较 assemblies 与 summary，不比较 input（DLL 字节不同时 input.sha256 必然不同）。
 $pDir = Join-Path ([IO.Path]::GetTempPath()) ('bs_1a_pdb_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $pDir | Out-Null
 $pBuildSrc = Join-Path $pDir 'sample'
@@ -362,19 +364,58 @@ $pDll = Join-Path $pOut 'Sample.dll'
 $pPdb = Join-Path $pOut 'Sample.pdb'
 $pOk  = (Test-Path -LiteralPath $pDll) -and (Test-Path -LiteralPath $pPdb)
 
-# 运行一次：DLL 不变，同目录的 PDB 换成 $pdbBytes（$null 表示不放 PDB）；返回退出码与解析后的 JSON
-function Invoke-PdbCase([string]$tag, $pdbBytes) {
+# P5 的构建：同一份源码，DebugType=embedded（符号写进 DLL，不生成 .pdb 文件）。用单独的副本，并加 --no-incremental，避免沿用便携构建的输出。
+$pBuildSrcEmb = Join-Path $pDir 'sample_emb'
+$pOutEmb      = Join-Path $pDir 'out_emb'
+Copy-Item -LiteralPath (Join-Path $root 'tests\benchmarks\module_2a_fixture\Sample') -Destination $pBuildSrcEmb -Recurse
+& dotnet build (Join-Path $pBuildSrcEmb 'Sample.csproj') -c Release -o $pOutEmb --nologo --no-incremental -p:DebugType=embedded | Out-Null
+$pDllEmb        = Join-Path $pOutEmb 'Sample.dll'
+$pDllEmbExists  = Test-Path -LiteralPath $pDllEmb
+$pEmbPdbFile    = Test-Path -LiteralPath (Join-Path $pOutEmb 'Sample.pdb')
+$pEmbMarker     = $false
+if ($pDllEmbExists) { $pEmbMarker = ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pDllEmb))).Contains('MPDB') }
+# P5 前提：DLL 存在，DLL 里有内嵌 PDB 的标记 "MPDB"，且输出目录里没有单独的 .pdb 文件
+$pOkEmb   = $pDllEmbExists -and (-not $pEmbPdbFile) -and $pEmbMarker
+$pEmbInfo = '前提：DLL 存在=' + $pDllEmbExists + '，MPDB 标记=' + $pEmbMarker + '，单独的 .pdb=' + $pEmbPdbFile
+
+# 运行一次：把 $srcDll（默认：便携 PDB 构建的 DLL）复制到自己的目录，再按 $kind 放置同名 PDB：
+#   none = 不放 PDB；file = 写入 $pdbBytes（$null 表示不放）；dir = 放一个同名目录；
+#   deny = 写入 $pdbBytes，并拒绝当前用户读取（运行后还原权限）。
+# 返回：Code 退出码；Json 解析后的输出；Denied 为 deny 时确认读取确实被拒绝（P7 的前提）。
+function Invoke-PdbCase([string]$tag, $pdbBytes, [string]$kind = 'file', [string]$srcDll = '') {
+    if ($srcDll -eq '') { $srcDll = $pDll }
     $dir = Join-Path $pDir $tag
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $dll = Join-Path $dir 'Sample.dll'
-    Copy-Item -LiteralPath $pDll -Destination $dll
-    if ($null -ne $pdbBytes) { [IO.File]::WriteAllBytes((Join-Path $dir 'Sample.pdb'), [byte[]]$pdbBytes) }
+    Copy-Item -LiteralPath $srcDll -Destination $dll
+    $pdbPath = Join-Path $dir 'Sample.pdb'
+    if ($kind -eq 'dir') {
+        New-Item -ItemType Directory -Path $pdbPath | Out-Null
+    } elseif ($null -ne $pdbBytes) {
+        [IO.File]::WriteAllBytes($pdbPath, [byte[]]$pdbBytes)
+    }
+    $origAcl = $null
+    $denied = $false
+    if ($kind -eq 'deny') {
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $origAcl = Get-Acl -LiteralPath $pdbPath
+        $acl = Get-Acl -LiteralPath $pdbPath
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'Read', 'Deny')))
+        Set-Acl -LiteralPath $pdbPath -AclObject $acl
+        $readable = $true
+        try { $null = [IO.File]::ReadAllBytes($pdbPath) } catch { $readable = $false }
+        $denied = (-not $readable)
+    }
     $jsonPath = Join-Path $dir 'out.json'
-    & $tool $dll $jsonPath
-    $code = $LASTEXITCODE
+    try {
+        & $tool $dll $jsonPath | Out-Null
+        $code = $LASTEXITCODE
+    } finally {
+        if ($null -ne $origAcl) { Set-Acl -LiteralPath $pdbPath -AclObject $origAcl }
+    }
     $j = $null
     if (Test-Path -LiteralPath $jsonPath) { try { $j = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $j = $null } }
-    return [pscustomobject]@{ Code = $code; Json = $j }
+    return [pscustomobject]@{ Code = $code; Json = $j; Denied = $denied }
 }
 function Test-PdbManaged($r) {
     return (($r.Code -eq 0) -and ($null -ne $r.Json) -and ($null -ne $r.Json.input) -and ($r.Json.input.isManaged -eq $true))
@@ -386,15 +427,28 @@ function Format-PdbDetail($r) {
     }
     return ('exit={0} (0x{1:X8}), isManaged={2}' -f $r.Code, $r.Code, $m)
 }
+# 与没有 PDB 的结果 $rA 比较：先确认两者都是托管且成功，再比较 assemblies 与 summary（不比较 input）
+function Test-SameAsNoPdb($r) {
+    if (-not (Test-PdbManaged $r)) { return $false }
+    if (-not (Test-PdbManaged $rA)) { return $false }
+    $refA = ConvertTo-Json -InputObject $rA.Json.assemblies -Depth 50 -Compress
+    $refS = ConvertTo-Json -InputObject $rA.Json.summary -Depth 50 -Compress
+    $gotA = ConvertTo-Json -InputObject $r.Json.assemblies -Depth 50 -Compress
+    $gotS = ConvertTo-Json -InputObject $r.Json.summary -Depth 50 -Compress
+    return (($refA -ceq $gotA) -and ($refS -ceq $gotS))
+}
 
 $pNames = @{
     P1 = 'P1 PDB 前 1 KB 完好、其余为零（复现到的崩溃形式）：退出码 0，写出 JSON，isManaged 为 true'
     P2 = 'P2 PDB 以 BSJB 开头、其余为伪随机字节：退出码 0，写出 JSON，isManaged 为 true'
     P3 = 'P3 PDB 为 0 字节：退出码 0，写出 JSON，isManaged 为 true'
     P4 = 'P4 坏 PDB（P1、P2、P3 都要）时的 assemblies 与 summary 与没有 PDB 时完全相同'
+    P5 = 'P5 内嵌 PDB（DebugType=embedded，符号在 DLL 内，同目录没有 .pdb）：退出码 0，写出 JSON，isManaged 为 true，assemblies 与 summary 与无 PDB 的便携构建相同'
+    P6 = 'P6 同名 .pdb 是目录：退出码 0，写出 JSON，isManaged 为 true，assemblies 与 summary 与没有 PDB 时相同'
+    P7 = 'P7 同名 .pdb 没有读权限（前提：确认当前用户确实读不到）：退出码 0，写出 JSON，isManaged 为 true，assemblies 与 summary 与没有 PDB 时相同'
 }
 if (-not $pOk) {
-    foreach ($k in @('P1', 'P2', 'P3', 'P4')) { Check $pNames[$k] $false 'fixture not built (dotnet build failed)' }
+    foreach ($k in @('P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7')) { Check $pNames[$k] $false 'fixture not built (dotnet build failed)' }
 } else {
     $pdbFull = [IO.File]::ReadAllBytes($pPdb)
     $pHead1k = New-Object byte[] $pdbFull.Length
@@ -428,6 +482,25 @@ if (-not $pOk) {
         }
     }
     Check $pNames['P4'] $same ('无 PDB: ' + (Format-PdbDetail $rA) + '；P1: ' + (Format-PdbDetail $rP1) + '；P2: ' + (Format-PdbDetail $rP2) + '；P3: ' + (Format-PdbDetail $rP3))
+
+    # P5：内嵌 PDB 构建的 DLL，同目录没有 .pdb。前提不成立时直接判 FAIL，并写明哪一条不成立。
+    if (-not $pOkEmb) {
+        Check $pNames['P5'] $false ('前提不成立 — ' + $pEmbInfo)
+    } else {
+        $rP5 = Invoke-PdbCase 'p5_embedded' $null 'none' $pDllEmb
+        $same5 = Test-SameAsNoPdb $rP5
+        Check $pNames['P5'] $same5 ('embedded: ' + (Format-PdbDetail $rP5) + '；与无 PDB 的便携构建相同: ' + [string]$same5 + '；' + $pEmbInfo)
+    }
+
+    # P6：同名 .pdb 是一个目录（不是文件）
+    $rP6 = Invoke-PdbCase 'p6_pdb_dir' $null 'dir'
+    $same6 = Test-SameAsNoPdb $rP6
+    Check $pNames['P6'] $same6 (Format-PdbDetail $rP6)
+
+    # P7：同名 .pdb 是一个有效的 PDB，但当前用户被拒绝读取。若拒绝读取没有生效（前提不成立），判 FAIL。
+    $rP7 = Invoke-PdbCase 'p7_pdb_denied' $pdbFull 'deny'
+    $same7 = Test-SameAsNoPdb $rP7
+    Check $pNames['P7'] ($rP7.Denied -and $same7) ('读取被拒绝: ' + [string]$rP7.Denied + '；' + (Format-PdbDetail $rP7) + '；与无 PDB 相同: ' + [string]$same7)
 }
 Remove-Item -LiteralPath $pDir -Recurse -Force -ErrorAction SilentlyContinue
 
