@@ -369,11 +369,11 @@ B 组会用到 bs.exe 和 STJ 探针，但不动鼠标、不用界面、不访�
 
 （嵌套类的名字用 `/` 分隔，与现行报告相同，例如 `CtorCheck.Edge.OuterC/IntDerivedC`。）
 
-**待探针 C-1**（B 组新增；固定装置在 `edge\Edge.cs` 的 `OuterC` 和 `OuterAv`）。C# 规定派生类的可访问性不能比基类窄（CS0060），所以原来的 N-1 写法（公开类派生自内部基类，如 `public class PubFromInt : IntBase`）编译不过（2026-12-25 编译时报过这个错误）。改用嵌套类，按可访问性选修饰符（以下预测写于修订 4 之前；撤回条件和规则编号是旧版的，D4 确认后不再适用）：
-- C-1a `DerivedC`（protected，继承 protected internal 的 `BaseC`）。预测：普通版 OK，保护版 FAIL（属性个数 0，即 `{}`）。若保护版 OK，撤回第 1–3 条。对应原 N-1a。
-- C-1b `DeepC`（protected，继承 `DerivedC`）。预测：与 C-1a 相同。对应原 N-1b。
-- C-1c `IntDerivedC`（internal，继承 `BaseC`，没有自己的属性）。预测：保护版 FAIL。对应原 N-1d。（D10 之后 `BaseC` 按公开处理，不属于 D4 规则 2，所以不列出，也不带继承行。）
-- C-1d `OverC`（protected，override 了 protected internal 的 virtual 属性 `BaseV.Name`）。预测：保护版 OK（被覆盖，不计）。对应原 N-1c。
+**待探针 C-1**（B 组新增；固定装置在 `edge\Edge.cs` 的 `OuterC` 和 `OuterAv`）。C# 规定派生类的可访问性不能比基类窄（CS0060），所以原来的写法（公开类派生自内部基类，如 `public class PubFromInt : IntBase`）编译不过（2026-12-25 编译时报过这个错误）。改用嵌套类，按可访问性选修饰符（以下预测写于修订 4 之前；撤回条件和规则编号是旧版的，D4 确认后不再适用）：
+- C-1a `DerivedC`（protected，继承 protected internal 的 `BaseC`）。预测：普通版 OK，保护版 FAIL（属性个数 0，即 `{}`）。若保护版 OK，撤回第 1–3 条。
+- C-1b `DeepC`（protected，继承 `DerivedC`）。预测：与 C-1a 相同。
+- C-1c `IntDerivedC`（internal，继承 `BaseC`，没有自己的属性）。预测：保护版 FAIL。（D10 之后 `BaseC` 按公开处理，不属于 D4 规则 2，所以不列出，也不带继承行。）
+- C-1d `OverC`（protected，override 了 protected internal 的 virtual 属性 `BaseV.Name`）。预测：保护版 OK（被覆盖，不计）。
 - C-1e `DerivedAv`（internal，继承 `Avalonia.Fake.AvOuter.AvBase`，该命名空间在 Avalonia 规则内）。预测：保护版 OK（规则 4：基类不被改动，属性不计）。新增。
 - `DerivedAv` 不能写成 protected：protected 嵌套类的访问域包括其它程序集里从 OuterAv 派生的类型，比 AvBase（protected internal）的访问域大，会报 CS0060。
 - **实测（修订 4）**：C-1a–e 的保护版在创建对象时就抛 MissingMethodException，没有走到 STJ。C-1a 的消息是找不到 `BaseC.set_Name`；C-1b–e 只记录了异常类型名。所以 STJ 对这些属性会怎样仍未测。规则 2 的 STJ 行为由 NS-3 测到（NS-5 是同一个内部类型但不继承，结果相同；见 15.11 第 3 点）。D4 原来的撤回条件（C-1a 保护版 OK）不再适用（见 15.4 第 2 条）。见 15.10。
