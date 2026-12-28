@@ -391,16 +391,17 @@ $pNames = @{
     P1 = 'P1 PDB 前 1 KB 完好、其余为零（复现到的崩溃形式）：退出码 0，写出 JSON，isManaged 为 true'
     P2 = 'P2 PDB 以 BSJB 开头、其余为伪随机字节：退出码 0，写出 JSON，isManaged 为 true'
     P3 = 'P3 PDB 为 0 字节：退出码 0，写出 JSON，isManaged 为 true'
-    P4 = 'P4 坏 PDB 时的 assemblies 与 summary 与没有 PDB 时完全相同'
+    P4 = 'P4 坏 PDB（P1、P2、P3 都要）时的 assemblies 与 summary 与没有 PDB 时完全相同'
 }
 if (-not $pOk) {
     foreach ($k in @('P1', 'P2', 'P3', 'P4')) { Check $pNames[$k] $false 'fixture not built (dotnet build failed)' }
 } else {
     $pdbFull = [IO.File]::ReadAllBytes($pPdb)
     $pHead1k = New-Object byte[] $pdbFull.Length
-    [Array]::Copy($pdbFull, 0, $pHead1k, 0, 1024)
+    [Array]::Copy($pdbFull, 0, $pHead1k, 0, [Math]::Min(1024, $pdbFull.Length))
     $pJunk = New-Object byte[] 4096
-    for ($i = 4; $i -lt 4096; $i++) { $pJunk[$i] = [byte](($i * 73 + 41) -band 0xFF) }
+    $pRng = New-Object System.Random 20261227   # 固定种子：每次运行得到相同的字节
+    $pRng.NextBytes($pJunk)
     $pJunk[0] = 0x42; $pJunk[1] = 0x53; $pJunk[2] = 0x4A; $pJunk[3] = 0x42
     $pZero = [byte[]]@()
 
@@ -413,15 +414,20 @@ if (-not $pOk) {
     Check $pNames['P2'] (Test-PdbManaged $rP2) (Format-PdbDetail $rP2)
     Check $pNames['P3'] (Test-PdbManaged $rP3) (Format-PdbDetail $rP3)
 
+    # P4：P1、P2、P3 三个坏 PDB 都必须与没有 PDB 时的 assemblies 与 summary 完全相同
     $same = $false
-    if ((Test-PdbManaged $rA) -and (Test-PdbManaged $rP1)) {
-        $a1 = ConvertTo-Json -InputObject $rA.Json.assemblies -Depth 50 -Compress
-        $b1 = ConvertTo-Json -InputObject $rP1.Json.assemblies -Depth 50 -Compress
-        $a2 = ConvertTo-Json -InputObject $rA.Json.summary -Depth 50 -Compress
-        $b2 = ConvertTo-Json -InputObject $rP1.Json.summary -Depth 50 -Compress
-        $same = (($a1 -ceq $b1) -and ($a2 -ceq $b2))
+    if (Test-PdbManaged $rA) {
+        $same = $true
+        $refA = ConvertTo-Json -InputObject $rA.Json.assemblies -Depth 50 -Compress
+        $refS = ConvertTo-Json -InputObject $rA.Json.summary -Depth 50 -Compress
+        foreach ($r in @($rP1, $rP2, $rP3)) {
+            if (-not (Test-PdbManaged $r)) { $same = $false; break }
+            $gotA = ConvertTo-Json -InputObject $r.Json.assemblies -Depth 50 -Compress
+            $gotS = ConvertTo-Json -InputObject $r.Json.summary -Depth 50 -Compress
+            if (-not (($refA -ceq $gotA) -and ($refS -ceq $gotS))) { $same = $false; break }
+        }
     }
-    Check $pNames['P4'] $same ('无 PDB: ' + (Format-PdbDetail $rA) + '；P1: ' + (Format-PdbDetail $rP1))
+    Check $pNames['P4'] $same ('无 PDB: ' + (Format-PdbDetail $rA) + '；P1: ' + (Format-PdbDetail $rP1) + '；P2: ' + (Format-PdbDetail $rP2) + '；P3: ' + (Format-PdbDetail $rP3))
 }
 Remove-Item -LiteralPath $pDir -Recurse -Force -ErrorAction SilentlyContinue
 
