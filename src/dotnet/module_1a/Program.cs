@@ -68,7 +68,8 @@ namespace BinaryShield.Module1A
             ModuleDefMD mod = null;
             try
             {
-                mod = ModuleDefMD.Load(input);
+                // 决定（spec 第 12 节，2026-12-27）：不读取同名 .pdb。1A 只用程序集元数据；dnlib 默认会读 PDB，遇到损坏的 PDB 会失败。
+                mod = ModuleDefMD.Load(input, new ModuleCreationOptions { TryToLoadPdbFromDisk = false });
             }
             catch (Exception ex)
             {

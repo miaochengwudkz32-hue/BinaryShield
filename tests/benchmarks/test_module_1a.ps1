@@ -12,6 +12,7 @@
 #   D4-1..D4-5（2026-12-21，决定 D4，spec 第 10 节）：损坏的文件非零退出码、写出 JSON、isManaged 为 null；原生 PE 与托管程序保持退出码 0。
 #   D4-7..D4-14（2026-12-21，用户确认）：项数少于 15，或可选头装不下 NumberOfRvaAndSizes 声明的全部项 → 65；项数为 15 与 32 位原生 PE 仍为原生（退出码 0）。
 #   N1..N2（2026-12-23）：嵌套类型的 namespace 取外层类型的命名空间，skip 按它判断（样本 tests\test_files\sample_nested_src.cs，用 csc 编译到临时目录）。
+#   P1..P4（2026-12-27，spec 第 12 节）：DLL 旁边的 PDB 损坏时，退出码 0，结果与没有 PDB 时相同（同一个 DLL，只改同名 PDB）。修复前：P1、P2、P4 失败，P3 通过。
 
 $here    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root    = (Resolve-Path (Join-Path $here '..\..')).Path
@@ -348,6 +349,81 @@ if (-not (Test-Path -LiteralPath $k32Src)) {
     Check 'D4-14 32 位原生 PE（PE32），可选头大小为 216（装不下 16 项，边界值）：退出码 65，写出 JSON，isManaged 为 null，error 非空' (Test-D4Damaged $r14) (Format-D4Detail $r14)
 }
 Remove-Item -LiteralPath $d4Dir -Recurse -Force -ErrorAction SilentlyContinue
+
+# --- P 组（2026-12-27，spec 第 12 节）：DLL 旁边的 PDB 损坏时，退出码仍为 0，结果与没有 PDB 时相同 ---
+# 1A 只读程序集的元数据，不需要调试符号；dnlib 默认会读同名 .pdb，读到坏文件时失败。本组只改 PDB，DLL 不变。
+$pDir = Join-Path ([IO.Path]::GetTempPath()) ('bs_1a_pdb_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $pDir | Out-Null
+$pBuildSrc = Join-Path $pDir 'sample'
+$pOut      = Join-Path $pDir 'out'
+Copy-Item -LiteralPath (Join-Path $root 'tests\benchmarks\module_2a_fixture\Sample') -Destination $pBuildSrc -Recurse
+& dotnet build (Join-Path $pBuildSrc 'Sample.csproj') -c Release -o $pOut --nologo | Out-Null
+$pDll = Join-Path $pOut 'Sample.dll'
+$pPdb = Join-Path $pOut 'Sample.pdb'
+$pOk  = (Test-Path -LiteralPath $pDll) -and (Test-Path -LiteralPath $pPdb)
+
+# 运行一次：DLL 不变，同目录的 PDB 换成 $pdbBytes（$null 表示不放 PDB）；返回退出码与解析后的 JSON
+function Invoke-PdbCase([string]$tag, $pdbBytes) {
+    $dir = Join-Path $pDir $tag
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $dll = Join-Path $dir 'Sample.dll'
+    Copy-Item -LiteralPath $pDll -Destination $dll
+    if ($null -ne $pdbBytes) { [IO.File]::WriteAllBytes((Join-Path $dir 'Sample.pdb'), [byte[]]$pdbBytes) }
+    $jsonPath = Join-Path $dir 'out.json'
+    & $tool $dll $jsonPath
+    $code = $LASTEXITCODE
+    $j = $null
+    if (Test-Path -LiteralPath $jsonPath) { try { $j = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $j = $null } }
+    return [pscustomobject]@{ Code = $code; Json = $j }
+}
+function Test-PdbManaged($r) {
+    return (($r.Code -eq 0) -and ($null -ne $r.Json) -and ($null -ne $r.Json.input) -and ($r.Json.input.isManaged -eq $true))
+}
+function Format-PdbDetail($r) {
+    $m = 'no JSON'
+    if (($null -ne $r.Json) -and ($null -ne $r.Json.input)) {
+        if ($null -eq $r.Json.input.isManaged) { $m = 'null' } else { $m = [string]$r.Json.input.isManaged }
+    }
+    return ('exit={0} (0x{1:X8}), isManaged={2}' -f $r.Code, $r.Code, $m)
+}
+
+$pNames = @{
+    P1 = 'P1 PDB 前 1 KB 完好、其余为零（复现到的崩溃形式）：退出码 0，写出 JSON，isManaged 为 true'
+    P2 = 'P2 PDB 以 BSJB 开头、其余为伪随机字节：退出码 0，写出 JSON，isManaged 为 true'
+    P3 = 'P3 PDB 为 0 字节：退出码 0，写出 JSON，isManaged 为 true'
+    P4 = 'P4 坏 PDB 时的 assemblies 与 summary 与没有 PDB 时完全相同'
+}
+if (-not $pOk) {
+    foreach ($k in @('P1', 'P2', 'P3', 'P4')) { Check $pNames[$k] $false 'fixture not built (dotnet build failed)' }
+} else {
+    $pdbFull = [IO.File]::ReadAllBytes($pPdb)
+    $pHead1k = New-Object byte[] $pdbFull.Length
+    [Array]::Copy($pdbFull, 0, $pHead1k, 0, 1024)
+    $pJunk = New-Object byte[] 4096
+    for ($i = 4; $i -lt 4096; $i++) { $pJunk[$i] = [byte](($i * 73 + 41) -band 0xFF) }
+    $pJunk[0] = 0x42; $pJunk[1] = 0x53; $pJunk[2] = 0x4A; $pJunk[3] = 0x42
+    $pZero = [byte[]]@()
+
+    $rA  = Invoke-PdbCase 'p0_no_pdb' $null
+    $rP1 = Invoke-PdbCase 'p1_head1k' $pHead1k
+    $rP2 = Invoke-PdbCase 'p2_junk'   $pJunk
+    $rP3 = Invoke-PdbCase 'p3_zero'   $pZero
+
+    Check $pNames['P1'] (Test-PdbManaged $rP1) (Format-PdbDetail $rP1)
+    Check $pNames['P2'] (Test-PdbManaged $rP2) (Format-PdbDetail $rP2)
+    Check $pNames['P3'] (Test-PdbManaged $rP3) (Format-PdbDetail $rP3)
+
+    $same = $false
+    if ((Test-PdbManaged $rA) -and (Test-PdbManaged $rP1)) {
+        $a1 = ConvertTo-Json -InputObject $rA.Json.assemblies -Depth 50 -Compress
+        $b1 = ConvertTo-Json -InputObject $rP1.Json.assemblies -Depth 50 -Compress
+        $a2 = ConvertTo-Json -InputObject $rA.Json.summary -Depth 50 -Compress
+        $b2 = ConvertTo-Json -InputObject $rP1.Json.summary -Depth 50 -Compress
+        $same = (($a1 -ceq $b1) -and ($a2 -ceq $b2))
+    }
+    Check $pNames['P4'] $same ('无 PDB: ' + (Format-PdbDetail $rA) + '；P1: ' + (Format-PdbDetail $rP1))
+}
+Remove-Item -LiteralPath $pDir -Recurse -Force -ErrorAction SilentlyContinue
 
 # --- 汇总 ---
 Write-Host ""

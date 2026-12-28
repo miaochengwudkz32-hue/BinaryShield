@@ -3,6 +3,7 @@
 > 状态：**已确认并实现**（第 1–9 节）。2026-11-20 修订 Avalonia 规则（加入 `CompiledAvaloniaXaml`，见第 5 节），基准 6/6 通过（`tests/benchmarks/test_module_1a.ps1`）。1B 基准回归通过。
 > **第 10 节（D4，损坏文件）：2026-12-21 按推荐确认并已实现。** 损坏文件退出码 65（`isManaged: null`）；原生 PE 退出码 0（`isManaged: false`）；无法读取的文件退出码 66。基准 `tests/benchmarks/test_module_1a.ps1` 的 D4 组全部 PASS。
 > **第 11 节（嵌套类型，2026-12-23）：已实现。** 嵌套类型的 `namespace` 取最外层类型的命名空间，`skip` 按它判断。基准 `tests/benchmarks/test_module_1a.ps1` 的 N1、N2 通过（修复前两项失败）。
+> **第 12 节（PDB 损坏，2026-12-27）：已确认并实现。** 1A 载入时关闭同名 `.pdb` 的读取（`Program.cs` 第 72 行）。基准 `tests/benchmarks/test_module_1a.ps1` 的 P 组修复前为红（P1、P2、P4 失败，P3 通过），修复后全部通过。
 > 对应版本：v0.1 · 日期：2026-11-01
 
 ---
@@ -282,3 +283,65 @@ D4-1 至 D4-3 检查退出码为 65，并检查 `isManaged` 为 null、`error` �
 **基准。** `tests/benchmarks/test_module_1a.ps1` 第三组：N1（Avalonia / CompiledAvaloniaXaml 内的嵌套类型，包括两层嵌套）与 N2（陷阱命名空间内的嵌套类型）。样本 `tests/test_files/sample_nested_src.cs` 由 csc 编译到临时目录。修复前 N1、N2 失败（`namespace` 为空，`skip` 为 false）；修复后两项通过，其余 1A 检查不变。
 
 **未覆盖。** 1B 的 ConfuserEx 规则（.NET Framework 路线）按 `namespace` 生成排除规则。ConfuserEx 是否也能按这个规则匹配到嵌套类型，尚未验证。
+
+## 12. 调试符号文件（PDB）损坏的处理（2026-12-27，已确认并实现）
+
+> 状态：**已确认并实现（2026-12-27）。** 改动：`src/dotnet/module_1a/Program.cs` 第 72 行（原第 71 行，前面加了一行注释）。基准 P 组修复前为红，修复后 PASS（见 12.5）。
+
+### 12.1 实测问题
+
+2026-12-27 复现。样本是 `tests/benchmarks/module_2a_fixture/Sample` 用 `dotnet build` 编译得到的 `Sample.dll`；同目录的 `Sample.pdb` 为 10508 字节，以 `BSJB` 开头。每一行只改同目录的 PDB，DLL 不变：
+
+| 同目录的 PDB | 退出码 | 写出 JSON | 说明 |
+|---|---|---|---|
+| 没有 PDB | 0 | 是 | 对照 |
+| 完好 | 0 | 是 | 对照 |
+| 前 1 KB 完好，其余为零 | **0xE0434352（-532462766）** | 否 | 程序崩溃；1A 报错时，格式化异常信息也失败（输出"由于 Exception.ToString() 失败，因此无法打印异常字符串"） |
+| 0 字节 | 0 | 是 | |
+| 截断到一半 | 0 | 是 | |
+| 末尾缺 64 字节 | 0 | 是 | |
+| 中间 256 字节为 0xFF | 0 | 是 | |
+| `BSJB` 之后为伪随机字节 | **65** | 是，`isManaged: null` | 好的 DLL 被判为损坏 |
+
+另一次运行中，一个第三方 Avalonia 应用的构建输出在 1A 处失败（protect 退出码 70）；去掉 DLL 旁边的 PDB 后，1A 通过。PDB 损坏是原因的推断，未单独验证。
+
+**原因（修复前的代码）：** `src/dotnet/module_1a/Program.cs:71` 调用 `ModuleDefMD.Load(input)`，没有传选项。dnlib 的 `ModuleCreationOptions.TryToLoadPdbFromDisk` 默认为 true，所以它会读取同目录的同名 `.pdb`。1A 的输出只用程序集元数据（类型、方法、`ldstr` 字符串），不用调试符号。
+
+同一个 DLL，只有 PDB 不同，结果就不同，所以问题出在 PDB 的读取。导致退出码 65 的异常发生在读取 PDB 时，并被 D4 的损坏判断接收（推断：未单独抓取异常类型）。
+
+### 12.2 决定的行为（2026-12-27，已确认并实现）
+
+**做法：** 1A 载入时关闭同名 PDB 的读取：`ModuleDefMD.Load(input, new ModuleCreationOptions { TryToLoadPdbFromDisk = false })`（`Program.cs:72`）。选项存在且可写，已用 `dnlib.dll` 4.5.0 的反射核对，并已用 csc 编译通过（退出码 0）。
+
+| 情况 | 退出码 | JSON |
+|---|---|---|
+| DLL 旁边的 `.pdb` 缺失、损坏或为空 | 0（与没有 PDB 时相同） | `input.isManaged: true`；`assemblies` 与 `summary` 与没有 PDB 时相同 |
+
+**为什么这样定：**
+- 1A 不需要调试信息，关闭读取不丢功能。
+- 关闭读取后，PDB 的内容不会进入结果，所以基准 P4 能直接检查这一点。
+- 备选"捕获 PDB 的异常后继续"要判断哪些异常可以忽略，而且坏 PDB 仍然进入处理路径，因此不选。
+- 退出码的定义与 JSON 格式不变，`schemaVersion` 仍为 "0.1"。
+
+### 12.3 基准（`tests/benchmarks/test_module_1a.ps1`，P 组）
+
+DLL 相同，只改同目录的 PDB：
+
+| 编号 | PDB | 期望 | 修复前（2026-12-27 复现） |
+|---|---|---|---|
+| P1 | 前 1 KB 完好，其余为零 | 退出码 0，写出 JSON，`isManaged: true` | FAIL（0xE0434352，无 JSON） |
+| P2 | `BSJB` 之后为伪随机字节 | 同 P1 | FAIL（退出码 65，`isManaged: null`） |
+| P3 | 0 字节 | 同 P1 | PASS（退出码 0） |
+| P4 | 同 P1 | `assemblies` 与 `summary` 与没有 PDB 时的输出完全相同 | FAIL（P1 没有 JSON） |
+
+P3 是守卫：修复后仍须通过，防止把"PDB 为空"也改成失败。
+
+### 12.4 未覆盖与待确认
+
+- **内嵌 PDB**（编译选项 `DebugType=embedded`，符号在 DLL 内部）：本节只涉及同目录的 `.pdb` 文件。dnlib 是否还会读取内嵌符号，未验证，本次不覆盖。
+- 重新部署 `dist`（`deploy.ps1`）与 1B、2A、2B、1C 回归：2026-12-27 已做，全部通过（2B 目录的 DV 界面运行未做，需要桌面解锁与用户同意）。
+- 复现只用了自建样本（`Sample.dll`），没有用第三方应用的原始文件。
+
+### 12.5 状态
+
+- 2026-12-27：草稿写入，P 组加入基准（修复前 P1、P2、P4 失败，P3 通过）。用户确认后改 `Program.cs` 第 72 行；`test_module_1a.ps1` 全部 PASS（26 项，退出码 0）。
