@@ -37,9 +37,9 @@
 | 内部类，只有默认构造函数，有公开属性（H-InternalPropsOnly） | 输出 `{}`，不报错 |
 | 内部类，只有默认构造函数，有公开只读属性（H-GetOnlyProp） | 输出 `{}`，不报错 |
 | 内部结构体，有带参数构造函数和公开属性（H-Pt） | 输出 `{}`，不报错 |
-| 内部类，没有公开实例属性（N-NoPublicInstanceProps） | `{}`，与普通版相同（没有可序列化的属性） |
-| 内部类，属性声明在公开基类上（N-InheritedFromPublic） | 正常 |
-| 公开 class、公开 record（N-PubPublicCtor、N-PubRec）；公开类里的 protected 嵌套类（N-ProtInnerInPublic） | 正常 |
+| 内部类，没有公开实例属性（NoPublicInstanceProps） | `{}`，与普通版相同（没有可序列化的属性） |
+| 内部类，属性声明在公开基类上（PropInheritedFromPublicBase） | 正常 |
+| 公开 class、公开 record（PublicTypePublicCtor、PublicRecord）；公开类里的 protected 嵌套类（ProtectedNestedInPublic） | 正常 |
 | 公开类型，带非公开的带参数构造函数，没有标记（L-PubLowInternalCtor、L-SealedPubRec） | 正常 |
 | 公开类型，带非公开的带参数构造函数，标了 `[JsonConstructor]`（L-AnnotatedInternal） | NotSupportedException |
 | 内部类加 `[Obfuscation(Exclude = true)]`（探针，不入库） | 往返正常（同类没有标记的内部类输出 `{}`） |
@@ -117,7 +117,7 @@ SHA256: 0000…（占位）
 
 **用语**：
 
-- **Obfuscar 视为公开**：访问级别是 `public`、`protected` 或 `protected internal`（D10，2026-12-25 按实测：V-1a、V-1c、NS-4 的保护版参数名和属性都保留，见 15.11）。B 组的 N-ProtInnerInPublic 验证了 protected 嵌套类不受影响。`private protected` 和 `internal` 不算公开，按非公开处理。
+- **Obfuscar 视为公开**：访问级别是 `public`、`protected` 或 `protected internal`（D10，2026-12-25 按实测：V-1a、V-1c、NS-4 的保护版参数名和属性都保留，见 15.11）。B 组的 ProtectedNestedInPublic 验证了 protected 嵌套类不受影响。`private protected` 和 `internal` 不算公开，按非公开处理。
 - **低组的构造函数判断**：`public`、`protected` 和 `protected internal` 都算公开（D10）；其它访问级别（`private protected`、`internal`、`private`）按非公开。
 - **公开属性**：声明在本类型上（继承来的属性按 15.4 规则 2 另计）；实例属性（不含 static）；不是索引器；有 `public` 的 get 或 set 访问器（含 `init`）。`protected internal` 访问器不算（V6、V7 的实测）。字段不计。
 - 类型是否"公开"：顶层类型按自身判断；嵌套类型要自身和所有外层类型都是"Obfuscar 视为公开"。
@@ -181,7 +181,7 @@ SHA256: 0000…（占位）
 - 非公开类型上只有 protected 带参数构造函数（没有其它高条件）的情况没有单独测试。按规则归入高，属于偏保守的做法；实际是否受影响未知。
 - "低"的假设只有 B 组的几个样例支持。只测了 STJ 一种序列化器。
 - 不查字段。STJ 默认不序列化字段，所以字段不计；Newtonsoft.Json 等库默认会序列化公开字段，未测。
-- 继承来的属性只计一种情况：非公开派生类继承非公开基类的公开实例属性（15.4 规则 2，D4 确认）。声明在公开基类上的属性，保护后仍然公开（B 组 N-InheritedFromPublic 验证），不计。派生类覆盖（override 或 new）的属性以派生类为准，不计；`new` 隐藏的情况未测，可能漏报。基类在 Avalonia 规则的命名空间里，它的属性不计。公开的嵌套类派生自非公开基类（只在非公开外层里可以编译，CS0060 的例外）：2026-12-27 之前按类型自己的声明判断，会漏报；之后按有效可见性判断（15.4 第 2 条，15.14）。
+- 继承来的属性只计一种情况：非公开派生类继承非公开基类的公开实例属性（15.4 规则 2，D4 确认）。声明在公开基类上的属性，保护后仍然公开（B 组 PropInheritedFromPublicBase 验证），不计。派生类覆盖（override 或 new）的属性以派生类为准，不计；`new` 隐藏的情况未测，可能漏报。基类在 Avalonia 规则的命名空间里，它的属性不计。公开的嵌套类派生自非公开基类（只在非公开外层里可以编译，CS0060 的例外）：2026-12-27 之前按类型自己的声明判断，会漏报；之后按有效可见性判断（15.4 第 2 条，15.14）。
 - 不检查特性（如 `[JsonIgnore]`、`[Obfuscation]`），所以列出的类型可能比实际需要处理的多。
 - 单个 .NET Framework 4.x 文件经 module_1c（ConfuserEx2）保护，不在"目录模式下 bs.exe 会保护"的标注范围内；目录模式只保护 .NET 8。
 - Avalonia 的数据绑定也可能通过反射读取属性；这一点未测。提示行（15.5，D5）只说明这种可能；工具不读取 XAML，不判断哪些类型被绑定。
@@ -355,7 +355,7 @@ B 组会用到 bs.exe 和 STJ 探针，但不动鼠标、不用界面、不访�
 6. 派生类覆盖了基类的属性（override 或 new）→ 不计这一项，以派生类的声明为准。`new` 隐藏的情况未测，可能漏报。
 
 **不变的情况**：
-- 公开基类的属性：不列（A 组 `InheritedOnly`；B 组 N-InheritedFromPublic）。
+- 公开基类的属性：不列（A 组 `InheritedOnly`；B 组 PropInheritedFromPublicBase）。
 - 非公开派生类，基类没有公开属性：不列。
 
 **预期输出**（不新增组，不新增类别）：规则 2 的类留在高组，条目下多写一行"继承的公开属性"（声明在基类上）。例如 `InhDerivedInt`（基准 C10）：
@@ -598,30 +598,30 @@ I-1（接口的内层属性）、V-1b、H/N/L 组与预测一致。G-1 只记录
 
 | 编号 | 调用方 | 被访问的成员 | 预测（推断，未测） |
 |---|---|---|---|
-| V3-T1 | 另一个顶层类 `V3Caller` 设置 | 公开顶层类 `V3TopPub.Name` | OK，`{"Name":"ann"}` |
-| V3-T2 | Main 设置 | 公开顶层类 | OK |
-| V3-T3 | 另一个顶层类设置 | 内部顶层类 `V3TopInt.Name` | OK，`{}`（同 S-I-3/4） |
-| V3-T4 | Main 调用 `SetSelf`，其中 `this.Name = v` | 公开顶层类 | OK |
-| V3-T5 | 类自己的静态方法 `MakeSelf` 设置 | 公开顶层类 | OK |
-| V3-N1 | 外层类 `V3Outer.MakeSet()` 设置 | 公开嵌套类 `V3Nested.Name` | FAIL（MissingMethodException）。理由：三种非公开嵌套类都崩溃，与访问级别无关；公开嵌套类未测 |
-| V3-N2 | Main 设置 | 公开嵌套类 | OK |
-| V3-N3 | Main 调用 `SetSelf`，其中 `this.Name = v` | 公开嵌套类 | OK |
-| V3-G1 | 外层类 `V3GetOuter.ReadNested()` 读取 | 公开嵌套类 `V3GetNested.Name`（只读） | OK，`"ann"` |
-| V3-M1 | 外层类 `V3MethOuter.CallNested()` 调用 | 公开嵌套类 `V3MethNested.Greet()` | OK，`"hi"` |
+| TopPublicSetByOtherClass | 另一个顶层类 `V3Caller` 设置 | 公开顶层类 `V3TopPub.Name` | OK，`{"Name":"ann"}` |
+| TopPublicSetByMain | Main 设置 | 公开顶层类 | OK |
+| TopInternalSetByOtherClass | 另一个顶层类设置 | 内部顶层类 `V3TopInt.Name` | OK，`{}`（同 S-I-3/4） |
+| TopPublicSetSelfByMain | Main 调用 `SetSelf`，其中 `this.Name = v` | 公开顶层类 | OK |
+| TopPublicMakeSelfStatic | 类自己的静态方法 `MakeSelf` 设置 | 公开顶层类 | OK |
+| NestedPublicSetByOuter | 外层类 `V3Outer.MakeSet()` 设置 | 公开嵌套类 `V3Nested.Name` | FAIL（MissingMethodException）。理由：三种非公开嵌套类都崩溃，与访问级别无关；公开嵌套类未测 |
+| NestedPublicSetByMain | Main 设置 | 公开嵌套类 | OK |
+| NestedPublicSetSelfByMain | Main 调用 `SetSelf`，其中 `this.Name = v` | 公开嵌套类 | OK |
+| NestedPublicGetByOuter | 外层类 `V3GetOuter.ReadNested()` 读取 | 公开嵌套类 `V3GetNested.Name`（只读） | OK，`"ann"` |
+| NestedPublicMethodByOuter | 外层类 `V3MethOuter.CallNested()` 调用 | 公开嵌套类 `V3MethNested.Greet()` | OK，`"hi"` |
 
 判读（运行前写定）：
-- V3-N1 FAIL 且 V3-T1 OK：崩溃限于外层类设置嵌套类的 set，与顶层类无关。
-- V3-T1 FAIL：崩溃不限于嵌套类；另一个类设置 set 也会崩溃。
-- V3-N1 OK：公开嵌套类不受影响；崩溃只限非公开嵌套类。
-- V3-T4 或 V3-T5 FAIL：类自己的 set（`this.X = …`）也会崩溃。
-- V3-N3 OK 而 V3-N1 FAIL：崩溃只出现在外层类的调用里；嵌套类内部的 set 不崩溃。
-- V3-G1 或 V3-M1 FAIL：崩溃不限于 set 访问器。
-- V3-T3 的输出不是 `{}`：内部顶层类在另一个类里设置时的行为与 S-I-3/4 不同，需要单独看。
+- NestedPublicSetByOuter FAIL 且 TopPublicSetByOtherClass OK：崩溃限于外层类设置嵌套类的 set，与顶层类无关。
+- TopPublicSetByOtherClass FAIL：崩溃不限于嵌套类；另一个类设置 set 也会崩溃。
+- NestedPublicSetByOuter OK：公开嵌套类不受影响；崩溃只限非公开嵌套类。
+- TopPublicSetSelfByMain 或 TopPublicMakeSelfStatic FAIL：类自己的 set（`this.X = …`）也会崩溃。
+- NestedPublicSetSelfByMain OK 而 NestedPublicSetByOuter FAIL：崩溃只出现在外层类的调用里；嵌套类内部的 set 不崩溃。
+- NestedPublicGetByOuter 或 NestedPublicMethodByOuter FAIL：崩溃不限于 set 访问器。
+- TopInternalSetByOtherClass 的输出不是 `{}`：内部顶层类在另一个类里设置时的行为与 S-I-3/4 不同，需要单独看。
 
 **4. 基准改动**
 - C8、C9、C10（第 1 点）。
 - B 组用例总数 43 → 53（V-3 的 10 行 INFO），"含 21 个 INFO"。
-- V-3 INFO 循环（V3-T1…T5、V3-N1…N3、V3-G1、V3-M1）：只记录，不计 PASS 或 FAIL。
+- V-3 INFO 循环（TopPublicSetByOtherClass、TopPublicSetByMain、TopInternalSetByOtherClass、TopPublicSetSelfByMain、TopPublicMakeSelfStatic、NestedPublicSetByOuter、NestedPublicSetByMain、NestedPublicSetSelfByMain、NestedPublicGetByOuter、NestedPublicMethodByOuter）：只记录，不计 PASS 或 FAIL。
 
 **5. 结果（2026-12-25 运行，退出码 1）**
 
@@ -631,30 +631,30 @@ I-1（接口的内层属性）、V-1b、H/N/L 组与预测一致。G-1 只记录
 
 | 编号 | 预测（保护版） | 实测（保护版） | 符合 |
 |---|---|---|---|
-| V3-T1 | OK | OK，`{"Name":"ann"}` | 是 |
-| V3-T2 | OK | OK，`{"Name":"ann"}` | 是 |
-| V3-T3 | OK，`{}` | OK，`{}` | 是 |
-| V3-T4 | OK | OK，`{"Name":"ann"}` | 是 |
-| V3-T5 | OK | OK，`{"Name":"ann"}` | 是 |
-| V3-N1 | FAIL（MissingMethodException） | OK，`{"Name":"ann"}` | 否 |
-| V3-N2 | OK | OK，`{"Name":"ann"}` | 是 |
-| V3-N3 | OK | OK，`{"Name":"ann"}` | 是 |
-| V3-G1 | OK，`"ann"` | OK，`"ann"` | 是 |
-| V3-M1 | OK，`"hi"` | OK，`"hi"` | 是 |
+| TopPublicSetByOtherClass | OK | OK，`{"Name":"ann"}` | 是 |
+| TopPublicSetByMain | OK | OK，`{"Name":"ann"}` | 是 |
+| TopInternalSetByOtherClass | OK，`{}` | OK，`{}` | 是 |
+| TopPublicSetSelfByMain | OK | OK，`{"Name":"ann"}` | 是 |
+| TopPublicMakeSelfStatic | OK | OK，`{"Name":"ann"}` | 是 |
+| NestedPublicSetByOuter | FAIL（MissingMethodException） | OK，`{"Name":"ann"}` | 否 |
+| NestedPublicSetByMain | OK | OK，`{"Name":"ann"}` | 是 |
+| NestedPublicSetSelfByMain | OK | OK，`{"Name":"ann"}` | 是 |
+| NestedPublicGetByOuter | OK，`"ann"` | OK，`"ann"` | 是 |
+| NestedPublicMethodByOuter | OK，`"hi"` | OK，`"hi"` | 是 |
 
 - 判读（按第 3 点运行前写定的规则）：
-  - V3-N1 为 OK，所以"公开嵌套类不受影响；崩溃只限非公开嵌套类"成立。这与预测相反。
-  - V3-T1、V3-T4、V3-T5 都为 OK：顶层类的 set 和类自己的 set 都不崩溃。
-  - V3-G1、V3-M1 为 OK（都是公开嵌套类）。
-  - V3-T3 为 OK 但输出 `{}`：另一个类设置内部顶层类时没有崩溃，但 STJ 输出丢失了属性（与 H-InternalPropsOnly 相同，静默丢失）。
-- 崩溃的条件（只限已测的情况）：保护版中，外层类设置非公开嵌套类的 set 访问器时，创建对象抛出 MissingMethodException（S-PI-1/2、S-P-1/2、S-I-1/2，以及 C-1a–e 的工厂方法）。已测且没有崩溃的情况：Main 设置非公开嵌套类（S-PI-3/4、S-I-3/4）；另一个顶层类设置内部顶层类（V3-T3）；外层类设置公开嵌套类（V3-N1）；类自己的 set（V3-T4、V3-T5、V3-N3）；外层类读取或调用公开嵌套类的成员（V3-G1、V3-M1）。
-- 未测：外层类读取或调用非公开嵌套类的成员。V3-G1 和 V3-M1 用的都是公开嵌套类，所以非公开嵌套类的 get 访问器和普通方法是否崩溃，目前不知道。
+  - NestedPublicSetByOuter 为 OK，所以"公开嵌套类不受影响；崩溃只限非公开嵌套类"成立。这与预测相反。
+  - TopPublicSetByOtherClass、TopPublicSetSelfByMain、TopPublicMakeSelfStatic 都为 OK：顶层类的 set 和类自己的 set 都不崩溃。
+  - NestedPublicGetByOuter、NestedPublicMethodByOuter 为 OK（都是公开嵌套类）。
+  - TopInternalSetByOtherClass 为 OK 但输出 `{}`：另一个类设置内部顶层类时没有崩溃，但 STJ 输出丢失了属性（与 H-InternalPropsOnly 相同，静默丢失）。
+- 崩溃的条件（只限已测的情况）：保护版中，外层类设置非公开嵌套类的 set 访问器时，创建对象抛出 MissingMethodException（S-PI-1/2、S-P-1/2、S-I-1/2，以及 C-1a–e 的工厂方法）。已测且没有崩溃的情况：Main 设置非公开嵌套类（S-PI-3/4、S-I-3/4）；另一个顶层类设置内部顶层类（TopInternalSetByOtherClass）；外层类设置公开嵌套类（NestedPublicSetByOuter）；类自己的 set（TopPublicSetSelfByMain、TopPublicMakeSelfStatic、NestedPublicSetSelfByMain）；外层类读取或调用公开嵌套类的成员（NestedPublicGetByOuter、NestedPublicMethodByOuter）。
+- 未测：外层类读取或调用非公开嵌套类的成员。NestedPublicGetByOuter 和 NestedPublicMethodByOuter 用的都是公开嵌套类，所以非公开嵌套类的 get 访问器和普通方法是否崩溃，目前不知道。
 - 对工具：没有影响。崩溃出现在 bs.exe 的保护输出里，只读检查工具看不到它。工具代码（`Program.cs`）没有改。根本原因仍未查明。
 - **更正（2026-12-27，见第 15.15、15.16 节）：崩溃的范围。** 上面的"崩溃只限非公开嵌套类"、第 5 点的"崩溃的条件"，以及第 15.11 节结论中的"与是否派生无关"写宽了，以下面为准：
-  - 崩溃限于**嵌套基类**的 set 访问器。外层公开类的工厂方法设置这样的访问器时抛出 MissingMethodException，原因是调用处没有被改写（第 15.15 节第 4 点列出的用例）。
-  - 外层公开类调用**非基类**的非公开嵌套类的成员时没有崩溃：set（W2-S1 内部、W2-S2 受保护）、get（W2-G1 内部、W2-G2 受保护）和普通方法（W2-M1、W2-M2）都正常（第 15.16 节）。
-  - 非基类的内部嵌套类，它的公开属性在保护版序列化后输出 `{}`，没有异常（W2-S1，静默丢失）。这一点不受本更正影响。
-  - 仍未测：嵌套基类的 get 访问器和普通方法。
+  - 崩溃限于**嵌套基类**的访问器。set 访问器的情形：外层公开类的工厂方法设置它时抛出 MissingMethodException，原因是调用处没有被改写（第 15.15 节第 4 点列出的用例）。get 访问器，以及内部嵌套基类的普通方法，也抛出 MissingMethodException；受保护和 protected internal 基类的普通方法没有崩溃（第 15.17 节）。
+  - 外层公开类调用**非基类**的非公开嵌套类的成员时没有崩溃：set（NestedInternalSet 内部、NestedProtectedSet 受保护）、get（NestedInternalGet 内部、NestedProtectedGet 受保护）和普通方法（NestedInternalMethod、NestedProtectedMethod）都正常（第 15.16 节）。
+  - 非基类的内部嵌套类，它的公开属性在保护版序列化后输出 `{}`，没有异常（NestedInternalSet，静默丢失）。这一点不受本更正影响。
+  - 嵌套基类的 get 访问器和普通方法已测，结果见第 15.17 节。
   - 原有的实测记录不改；本更正只修正结论的范围。
 
 ### 15.13 工具实现（2026-12-25）
@@ -738,7 +738,7 @@ I-1（接口的内层属性）、V-1b、H/N/L 组与预测一致。G-1 只记录
 
 **发现**：
 1. name-only 能阻止改名（51/53），但没有修好任何一个 STJ 用例。`HidePrivateApi` 对成员的改动（访问器的可见性和名字）仍然生效。
-2. 成员属性只对**全名**匹配的类型生效。Mapping.txt（Obfuscar 的改名对照表）中，`CtorCheck.Fixture.Pt`、`CtorCheck.Edge.OuterPP/PP`、`CtorCheck.Fixture.OuterInt2/PubInner` 的访问器都标为 `skipped: skip by property`。加上四个成员属性后，12 个用例恢复为普通版结果：H 类中的 10 个（H-OnlyParam、H-AnonProps、H-IntRec、H-Box、H-Pt、H-NestedInternal、H-PubInnerInInternal、H-MidRisk、H-InternalPropsOnly、H-GetOnlyProp）、G-1（字段名）和 V3-T3。
+2. 成员属性只对**全名**匹配的类型生效。Mapping.txt（Obfuscar 的改名对照表）中，`CtorCheck.Fixture.Pt`、`CtorCheck.Edge.OuterPP/PP`、`CtorCheck.Fixture.OuterInt2/PubInner` 的访问器都标为 `skipped: skip by property`。加上四个成员属性后，12 个用例恢复为普通版结果：H 类中的 10 个（H-OnlyParam、H-AnonProps、H-IntRec、H-Box、H-Pt、H-NestedInternal、H-PubInnerInInternal、H-MidRisk、H-InternalPropsOnly、H-GetOnlyProp）、G-1（字段名）和 TopInternalSetByOtherClass。
 3. 被其它类型当作基类的嵌套类，在 Mapping.txt 中只以**短名**出现（已核对 SI、NBaseI、BaseC、AvBase）。用全名写 SkipType 时它们不匹配（Mapping.txt 中没有以全名出现的跳过行）；它们的访问器仍被改名为 `A`，成员属性也不生效。加入短名后，它们被 `skipped: type rule` 跳过，S-I-3、S-I-4、NS-3、NS-5 恢复。Obfuscar 为什么对基类使用短名，未查源码。
 4. 剩下 11 个用例没有修好：C-1a 至 C-1e（5 个，FAIL）和 S-PI-1/2、S-P-1/2、S-I-1/2（6 个，INFO）。全部是 `create:MissingMethodException`，发生在**公开外层类**的工厂方法里（`new X { Name = ... }`，调用的是嵌套基类的 set 访问器）。用 dnlib 读取保护版的 IL 证实：`CtorCheck.Probe.OuterS::MakeSI` 中的 `callvirt CtorCheck.Probe.OuterS/SI::set_Name` 仍引用旧名 `set_Name`，而 `SI` 的访问器在保护版中已改名为 `A`。即调用处没有被改写。同一个 `SI` 在 `Main` 中被设置时（S-I-3、S-I-4）结果正常。C-1a（`BaseC::set_Name`）、C-1d（`BaseV::set_Name`）、C-1e（`AvBase::set_Name`）的调用处也都引用旧名。C-1b、C-1c 只看了失败的异常类型，没有逐个核对 IL。
 5. 与已知限制一致（`src\dotnet\module_2a\spec.md` 第 14.5 和 14.10 节，Avalonia 规则的覆盖范围）：`AvBase` 位于 `Avalonia.Fake` 命名空间，但 Mapping.txt 中它的跳过原因是 KeepPublicApi，不是 SkipNamespace 规则，它的访问器被改名。即 Avalonia 规则没有覆盖这个嵌套类的成员。原因（Obfuscar 对嵌套类如何应用 SkipNamespace）未查源码。
@@ -758,55 +758,141 @@ I-1（接口的内层属性）、V-1b、H/N/L 组与预测一致。G-1 只记录
 - (c) 字段：`JsonSerializerOptions.IncludeFields = true` 时，公开字段在普通版和保护版中的 JSON 名字。
 不引入 Newtonsoft.Json（它不在 dependencies.md 中，需要你确认）。
 
-**新增的测试输入**（`b\Probes.cs` 的 `OuterW2`，与 `b\Program.cs` 的 W2、G-2、G-3 行）：
+**新增的测试输入**（`b\Probes.cs` 的 `OuterW2`，与 `b\Program.cs` 的嵌套类访问行、G-2、G-3 行）：
 
 | 编号 | 调用方 | 被访问的成员 | 普通版预测 | 保护版预测（推断，未测） |
 |---|---|---|---|---|
-| W2-G1-ReadIntGet | 公开外层类的方法 | 内部嵌套类 `IntGet.Name`（get） | OK `"ann"` | FAIL `create:MissingMethodException` |
-| W2-M1-CallIntGet | 公开外层类的方法 | 内部嵌套类 `IntGet.Greet()`（普通方法） | OK `"hi"` | FAIL `create:MissingMethodException` |
-| W2-G2-ReadProtGet | 公开外层类的方法 | 受保护嵌套类 `ProtGet.Name`（get） | OK `"ann"` | FAIL `create:MissingMethodException` |
-| W2-M2-CallProtGet | 公开外层类的方法 | 受保护嵌套类 `ProtGet.Greet()` | OK `"hi"` | FAIL `create:MissingMethodException` |
-| W2-S1-SetIntSet | 公开外层类的方法 | 内部嵌套类 `IntSet.Name`（set，非基类） | OK `{"Name":"ann"}` | FAIL `create:MissingMethodException` |
-| W2-S2-SetProtSet | 公开外层类的方法 | 受保护嵌套类 `ProtSet.Name`（set，非基类） | OK `{"Name":"ann"}` | FAIL `create:MissingMethodException` |
-| W2-T1-IntGetOnly | Main（序列化，不反序列化） | 内部嵌套类 `IntGetOnly.Name`（只读公开属性） | OK `{"Name":"ann"}` | OK `{}`（静默丢失，同 H-GetOnlyProp） |
+| NestedInternalGet | 公开外层类的方法 | 内部嵌套类 `IntGet.Name`（get） | OK `"ann"` | FAIL `create:MissingMethodException` |
+| NestedInternalMethod | 公开外层类的方法 | 内部嵌套类 `IntGet.Greet()`（普通方法） | OK `"hi"` | FAIL `create:MissingMethodException` |
+| NestedProtectedGet | 公开外层类的方法 | 受保护嵌套类 `ProtGet.Name`（get） | OK `"ann"` | FAIL `create:MissingMethodException` |
+| NestedProtectedMethod | 公开外层类的方法 | 受保护嵌套类 `ProtGet.Greet()` | OK `"hi"` | FAIL `create:MissingMethodException` |
+| NestedInternalSet | 公开外层类的方法 | 内部嵌套类 `IntSet.Name`（set，非基类） | OK `{"Name":"ann"}` | FAIL `create:MissingMethodException` |
+| NestedProtectedSet | 公开外层类的方法 | 受保护嵌套类 `ProtSet.Name`（set，非基类） | OK `{"Name":"ann"}` | FAIL `create:MissingMethodException` |
+| NestedInternalGetOnlyDto | Main（序列化，不反序列化） | 内部嵌套类 `IntGetOnly.Name`（只读公开属性） | OK `{"Name":"ann"}` | OK `{}`（静默丢失，同 H-GetOnlyProp） |
 | G-2-PubField | Main（`IncludeFields = true`） | 公开类 `PubFieldDto.F`（公开字段） | OK `{"F":2}` | OK `{"F":2}`（KeepPublicApi 保留公开成员名） |
 | G-3-IntNestedField | Main（`IncludeFields = true`） | 内部嵌套类 `IntNestedFieldDto.F`（公开字段） | OK `{"F":2}` | OK `{"A":2}`（字段改名，同 G-1） |
 
 判读（运行前写定）：
-- W2-S1 或 W2-S2 为 OK：只有基类的 set 会崩溃（15.12 的假设成立），外层类调用非基类的 set 不崩溃。
-- W2-S1、W2-S2、W2-G1、W2-M1 都是 FAIL：问题在公开外层类的调用处，与是否为基类无关（与 15.15 第 4 点的解释一致）。
-- W2-G1 或 W2-M1 为 OK 而 W2-S1 为 FAIL：get 和普通方法不受影响，只有 set 会崩溃。
+- NestedInternalSet 或 NestedProtectedSet 为 OK：只有基类的 set 会崩溃（15.12 的假设成立），外层类调用非基类的 set 不崩溃。
+- NestedInternalSet、NestedProtectedSet、NestedInternalGet、NestedInternalMethod 都是 FAIL：问题在公开外层类的调用处，与是否为基类无关（与 15.15 第 4 点的解释一致）。
+- NestedInternalGet 或 NestedInternalMethod 为 OK 而 NestedInternalSet 为 FAIL：get 和普通方法不受影响，只有 set 会崩溃。
 - G-3 的保护版不是 `{"A":2}`：内部嵌套类的字段不被改名，与顶层内部类（G-1）不同。
 
 **结果**（2026-12-27 运行，`tests\benchmarks\test_ctor_param_check.ps1`）：B0-3、B0-4 PASS（各 62 行 CASE，含 30 个 INFO）；整个基准 FAIL 0，NOT RUN 1（E14，与以前相同；退出码 1 只来自 E14）。B 组 37/37 PASS，与以前相同。
 
 | 编号 | 普通版（实测） | 保护版（实测） | 预测（保护版） | 符合 |
 |---|---|---|---|---|
-| W2-G1-ReadIntGet | OK `"ann"` | OK `"ann"` | FAIL | 否 |
-| W2-M1-CallIntGet | OK `"hi"` | OK `"hi"` | FAIL | 否 |
-| W2-G2-ReadProtGet | OK `"ann"` | OK `"ann"` | FAIL | 否 |
-| W2-M2-CallProtGet | OK `"hi"` | OK `"hi"` | FAIL | 否 |
-| W2-S1-SetIntSet | OK `{"Name":"ann"}` | OK `{}`（没有崩溃，但属性丢失） | FAIL | 否 |
-| W2-S2-SetProtSet | OK `{"Name":"ann"}` | OK `{"Name":"ann"}` | FAIL | 否 |
-| W2-T1-IntGetOnly | OK `{"Name":"ann"}` | FAIL `NotSupportedException`（创建成功，序列化时抛出） | OK `{}` | 否 |
+| NestedInternalGet | OK `"ann"` | OK `"ann"` | FAIL | 否 |
+| NestedInternalMethod | OK `"hi"` | OK `"hi"` | FAIL | 否 |
+| NestedProtectedGet | OK `"ann"` | OK `"ann"` | FAIL | 否 |
+| NestedProtectedMethod | OK `"hi"` | OK `"hi"` | FAIL | 否 |
+| NestedInternalSet | OK `{"Name":"ann"}` | OK `{}`（没有崩溃，但属性丢失） | FAIL | 否 |
+| NestedProtectedSet | OK `{"Name":"ann"}` | OK `{"Name":"ann"}` | FAIL | 否 |
+| NestedInternalGetOnlyDto | OK `{"Name":"ann"}` | FAIL `NotSupportedException`（创建成功，序列化时抛出） | OK `{}` | 否 |
 | G-2-PubField | OK `{"F":2}` | OK `{"F":2}` | 同普通版 | 是 |
 | G-3-IntNestedField | OK `{"F":2}` | OK `{"A":2}` | `{"A":2}` | 是 |
 
 判读（按运行前写定的规则）：
-- 规则 1（W2-S1 或 W2-S2 为 OK）：成立，两者都为 OK。外层类调用非基类的 set 不崩溃。崩溃限于基类的 set（与 15.15 第 4 点一致）。15.12 第 5 点的"崩溃的条件"写的是"非公开嵌套类"，没有区分基类；本节结果说明它需要限定为基类。预测时写的"15.12 的假设"指的也是这个限定。
-- 规则 2（W2-S1、W2-S2、W2-G1、W2-M1 都为 FAIL）：不成立。
-- 规则 3（W2-G1 或 W2-M1 为 OK，而 W2-S1 为 FAIL）：条件不成立，W2-S1 为 OK。但 W2-S1 的保护版输出是 `{}`，即 set 没有崩溃，属性却丢了。
+- 规则 1（NestedInternalSet 或 NestedProtectedSet 为 OK）：成立，两者都为 OK。外层类调用非基类的 set 不崩溃。崩溃限于基类的 set（与 15.15 第 4 点一致）。15.12 第 5 点的"崩溃的条件"写的是"非公开嵌套类"，没有区分基类；本节结果说明它需要限定为基类。预测时写的"15.12 的假设"指的也是这个限定。
+- 规则 2（NestedInternalSet、NestedProtectedSet、NestedInternalGet、NestedInternalMethod 都为 FAIL）：不成立。
+- 规则 3（NestedInternalGet 或 NestedInternalMethod 为 OK，而 NestedInternalSet 为 FAIL）：条件不成立，NestedInternalSet 为 OK。但 NestedInternalSet 的保护版输出是 `{}`，即 set 没有崩溃，属性却丢了。
 - 规则 4（G-3 的保护版不是 `{"A":2}`）：不成立。内部嵌套类的公开字段也被改名，与顶层内部类（G-1）相同。
 
-预测的失误（7 项中的 7 项）：(a) 把 15.15 第 4 点的失败（基类的 set 调用处没有改写）推广到了所有非公开嵌套类，没有区分基类；(b) W2-T1 的预测漏掉了 `IntGetOnly` 有参数构造函数这一点。G-2、G-3 的预测对。
+预测的失误（7 项中的 7 项）：(a) 把 15.15 第 4 点的失败（基类的 set 调用处没有改写）推广到了所有非公开嵌套类，没有区分基类；(b) NestedInternalGetOnlyDto 的预测漏掉了 `IntGetOnly` 有参数构造函数这一点。G-2、G-3 的预测对。
 
 新发现（只写已测的内容）：
-1. 外层公开类直接调用非基类嵌套类的 get 访问器、普通方法和 set 访问器，不论嵌套类是内部的还是受保护的，保护版都没有崩溃（W2-G1、M1、G2、M2、S1、S2）。基类的 get 和普通方法没有测。
-2. 非基类的内部嵌套类，它的公开属性在保护版序列化后变成 `{}`（W2-S1）。没有异常，所以是静默丢失，与 15.12 第 5 点的 V3-T3 相同（STJ 输出丢失属性）。
-3. 内部嵌套类带参数构造函数、只做序列化时，保护版抛出 `NotSupportedException`（W2-T1）。H 组的用例都是往返测试，之前没有单独看到序列化时抛出。异常信息没有读取，原因未核对。推断是本工具检查的情形（非公开类型的带参数构造函数，参数名被清除），但没有验证。
+1. 外层公开类直接调用非基类嵌套类的 get 访问器、普通方法和 set 访问器，不论嵌套类是内部的还是受保护的，保护版都没有崩溃（NestedInternalGet、NestedInternalMethod、NestedProtectedGet、NestedProtectedMethod、NestedInternalSet、NestedProtectedSet）。基类的 get 和普通方法已测，见第 15.17 节。
+2. 非基类的内部嵌套类，它的公开属性在保护版序列化后变成 `{}`（NestedInternalSet）。没有异常，所以是静默丢失，与 15.12 第 5 点的 TopInternalSetByOtherClass 相同（STJ 输出丢失属性）。
+3. 内部嵌套类带参数构造函数、只做序列化时，保护版抛出 `NotSupportedException`（NestedInternalGetOnlyDto）。H 组的用例都是往返测试，之前没有单独看到序列化时抛出。异常信息没有读取，原因未核对。推断是本工具检查的情形（非公开类型的带参数构造函数，参数名被清除），但没有验证。
 4. 内部嵌套类的公开字段被改名（G-3，`F` 变成 `A`），数据保留，但 JSON 字段名变了；与顶层内部类（G-1）相同。公开类的公开字段不改名（G-2）。
-5. 受保护（family）嵌套类的成员没有被隐藏或改名（W2-S2 的输出与普通版相同）。
+5. 受保护（family）嵌套类的成员没有被隐藏或改名（NestedProtectedSet 的输出与普通版相同）。
 
-对工具和 2A：没有改。工具代码（`Program.cs`）没有改。W2-T1 说明"有参数构造函数的非公开类型"的风险也可能出现在只序列化的情况；`ctor_param_check` 的说明目前是否只写了反序列化，没有检查。2A 的配置没有新的解决办法，15.15 的结论不变。
+对工具和 2A：没有改。工具代码（`Program.cs`）没有改。NestedInternalGetOnlyDto 说明"有参数构造函数的非公开类型"的风险也可能出现在只序列化的情况；`ctor_param_check` 的说明目前是否只写了反序列化，没有检查。2A 的配置没有新的解决办法，15.15 的结论不变。
 
-**未做**：基类的 get 访问器和普通方法没有测；W2-T1 的异常信息没有读取，原因没有核对；没有测 Newtonsoft.Json（不在 dependencies.md 中，需要你确认）；没有单独做红跑（探针只增加 INFO 行和用例计数，B0-3 和 B0-4 的计数从 53 改为 62）。
+**未做**（基类的 get 访问器和普通方法已在第 15.17 节测过）：NestedInternalGetOnlyDto 的异常信息没有读取，原因没有核对；没有测 Newtonsoft.Json（不在 dependencies.md 中，需要你确认）；没有单独做红跑（探针只增加 INFO 行和用例计数，B0-3 和 B0-4 的计数从 53 改为 62）。
+
+### 15.17 基类的 get 访问器和普通方法探针（2026-12-28）
+
+**状态：已运行（2026-12-28）；结果见下文。探针已加入 B 组（只记录，INFO，不判定）。** 工具代码（`Program.cs`）没有改。
+
+**问题**：15.16 的"未做"项：嵌套基类（被其它嵌套类派生的非公开嵌套类）的 get 访问器和普通方法，由外层公开类调用时，保护版是否崩溃。15.15 第 4 点只确认了基类的 set。
+
+**新增的测试输入**（`b\Probes.cs` 的 `OuterW3`，与 `b\Program.cs` 的基类访问行）：每种访问级别各一个基类（只读公开属性 `Name` 与普通方法 `Greet()`）和一个派生类（没有自己的成员）。外层公开类的方法通过派生类对象读取或调用，不经反射。
+
+| 编号 | 基类的访问级别 | 调用方 | 被访问的成员 | 普通版预测 | 保护版预测（推断，未测） |
+|---|---|---|---|---|---|
+| BaseGetInternal | 内部 | 公开外层类的方法 | `IntDer.Name`（get，声明在内部基类 `IntBase`） | OK `"ann"` | FAIL `create:MissingMethodException` |
+| BaseMethodInternal | 内部 | 公开外层类的方法 | `IntDer.Greet()`（声明在 `IntBase`） | OK `"hi"` | FAIL `create:MissingMethodException` |
+| BaseGetProtected | 受保护 | 公开外层类的方法 | `ProtDer.Name`（get，声明在 `ProtBase`） | OK `"ann"` | FAIL `create:MissingMethodException` |
+| BaseMethodProtected | 受保护 | 公开外层类的方法 | `ProtDer.Greet()`（声明在 `ProtBase`） | OK `"hi"` | FAIL `create:MissingMethodException` |
+| BaseGetProtInternal | protected internal | 公开外层类的方法 | `PIDer.Name`（get，声明在 `PIBase`） | OK `"ann"` | FAIL `create:MissingMethodException` |
+| BaseMethodProtInternal | protected internal | 公开外层类的方法 | `PIDer.Greet()`（声明在 `PIBase`） | OK `"hi"` | FAIL `create:MissingMethodException` |
+
+预测的理由（推断，未核实）：15.15 第 4 点的 set 崩溃，调用处引用的是基类的旧名（`BaseC::set_Name`），Mapping.txt 中基类只以短名出现。get 和普通方法的调用同样引用声明它们的基类；如果是同一机制，它们也会崩溃。这只是推断，以运行结果为准。
+
+判读（运行前写定）：
+- 6 项都为 FAIL（MissingMethodException）：基类的 get 和普通方法与 set 一样崩溃。15.15 第 4 点的范围要扩大到所有基类成员，USAGE 要写限制。
+- 只有 get 为 FAIL、普通方法为 OK（或反过来）：分别记录实际崩溃的成员类别，不推广到另一类。
+- 6 项都为 OK：基类的 get 和普通方法不受影响，崩溃只限基类的 set（15.15 第 4 点不变）。
+- 预测错误时不改预测，只记录（与 15.16 相同）。
+
+**结果**（2026-12-28 运行，`tests\benchmarks\test_ctor_param_check.ps1`）：B0-3、B0-4 PASS（各 68 行 CASE，含 36 个 INFO）；整个基准 FAIL 0，NOT RUN 1（E14，与以前相同；退出码 1 只来自 E14）。B 组 37/37 PASS，与以前相同。
+
+| 编号 | 普通版（实测） | 保护版（实测） | 预测（保护版） | 符合 |
+|---|---|---|---|---|
+| BaseGetInternal | OK `"ann"` | FAIL `create:MissingMethodException` | FAIL | 是 |
+| BaseMethodInternal | OK `"hi"` | FAIL `create:MissingMethodException` | FAIL | 是 |
+| BaseGetProtected | OK `"ann"` | FAIL `create:MissingMethodException` | FAIL | 是 |
+| BaseMethodProtected | OK `"hi"` | OK `"hi"` | FAIL | 否 |
+| BaseGetProtInternal | OK `"ann"` | FAIL `create:MissingMethodException` | FAIL | 是 |
+| BaseMethodProtInternal | OK `"hi"` | OK `"hi"` | FAIL | 否 |
+
+判读（按运行前写定的规则）：结果不属于"全部 FAIL""全部 OK"，也不是"只有 get 与普通方法之一不同"的情形，所以按成员记录：
+- **get 访问器**：三种访问级别的嵌套基类，保护版都抛出 MissingMethodException（BaseGetInternal、BaseGetProtected、BaseGetProtInternal）。对照：非基类的 get 正常（NestedInternalGet、NestedProtectedGet）。
+- **普通方法**：只有内部嵌套基类的方法崩溃（BaseMethodInternal）。受保护和 protected internal 基类的方法正常（BaseMethodProtected、BaseMethodProtInternal）。
+- **预测**：6 项中 4 项符合，2 项不符合（BaseMethodProtected、BaseMethodProtInternal）。预测时假设 get 访问器与普通方法的机制相同，结果不同。原因未查明，这里只记录结果。
+
+对工具和 2A：没有改。崩溃出现在 bs.exe 的保护输出里，只读检查工具看不到它（同 15.16）。
+
+新发现（只写已测的内容）：
+1. 外层公开类通过派生类读取非公开嵌套基类的 get 访问器时，保护版抛出 MissingMethodException（三种访问级别）。与 15.15 第 4 点的 set 崩溃属于同一类情形（嵌套基类的访问器）；两者的机制都没有核对。
+2. 外层公开类调用非公开嵌套基类的普通方法：只有内部基类崩溃。protected 和 protected internal 基类的方法没有崩溃。
+3. 在本探针中，异常发生在创建对象时（调用处被 JIT 编译时），记为 create 失败。在真实程序中，它会在运行到该调用时抛出（推断，未测）。
+
+未做：
+- 没有查原因（未核对 IL，未查 Obfuscar 源码）。15.15 第 4 点推断的"调用处没有被改写"可能也适用于 get 访问器；普通方法按访问级别的差异没有解释。
+- 没有测 `[Obfuscation]` 特性。HidePrivateApi=false 的结果见下一小节。
+- 是否把这一结果报告给 Obfuscar，以及 USAGE 第 17 节已补入两条限制（见第 15.13 节第 2 点）。这需要你决定。
+- NestedInternalGetOnlyDto 的异常信息仍没有读取（见第 15.16 节）。
+
+### 关闭 HidePrivateApi 的对照（2026-12-28）
+
+**方法**：同一个 `b` 探针，用 `dotnet publish` 发布普通版。对照保护版用 `bs.exe protect --keep-work` 生成，与基准的调用相同。取出它的 `obf.xml`，只改两处：`HidePrivateApi` 从 `true` 改为 `false`，`OutPath` 改到新目录（逐行比较，只有这两行不同）。然后用同一个 `dist\obfuscar\GlobalTools.dll` 运行。两份保护版各运行一次。对照组的基类访问探针结果与上面的基准记录相同，所以这个手动流程与 `bs.exe` 一致。
+
+**基类访问探针结果**：
+
+| 编号 | HidePrivateApi=true（对照） | HidePrivateApi=false |
+|---|---|---|
+| BaseGetInternal | FAIL `create:MissingMethodException` | FAIL `create:MissingMethodException`（不变） |
+| BaseMethodInternal | FAIL `create:MissingMethodException` | OK `"hi"`（变了） |
+| BaseGetProtected | FAIL `create:MissingMethodException` | FAIL（不变） |
+| BaseMethodProtected | OK `"hi"` | OK（不变） |
+| BaseGetProtInternal | FAIL `create:MissingMethodException` | FAIL（不变） |
+| BaseMethodProtInternal | OK `"hi"` | OK（不变） |
+
+**全部 68 行 CASE**：关闭 HidePrivateApi 后，与普通版不同的只有 14 行，都是 `MissingMethodException`：C-1a 至 C-1e（5 行）、S-PI-1、S-PI-2、S-P-1、S-P-2、S-I-1、S-I-2（6 行）、BaseGetInternal 至 BaseGetProtInternal（3 行）。这 14 行在开启时也崩溃，所以关闭 HidePrivateApi 不能解决它们。
+
+开启时与普通版不同的有 35 行。关闭后其中 21 行与普通版相同：
+
+- STJ 相关（USAGE 第 17 节的限制 ①）：H-OnlyParam、H-AnonProps、H-IntRec、H-Box、H-Pt、H-NestedInternal、H-PubInnerInInternal、H-MidRisk、H-InternalPropsOnly、H-GetOnlyProp、L-AnnotatedInternal、NS-3-DerII、NS-5-BaseI、NestedInternalGetOnlyDto（开启时是 `NotSupportedException` 或 `PropCount0Expected`）；S-I-3、S-I-4、TopInternalSetByOtherClass、NestedInternalSet（开启时输出 `{}`，关闭后输出 `{"Name":"ann"}`）。
+- 内部基类的普通方法：BaseMethodInternal（限制 ②，见上表）。
+- JSON 字段名：G-1、G-3 中内部类的公开字段。开启时 `F` 被改为 `A`，关闭后保持 `F`（数据相同）。
+
+**结论**（只写数据能支持的）：
+
+1. 限制 ① 在本探针中随 HidePrivateApi 关闭而消失：关闭后，STJ 的失败和 `{}` 都不再出现。只在这个探针里测过。
+2. 内部基类普通方法的崩溃（BaseMethodInternal）只在 HidePrivateApi 开启时出现。
+3. 基类的 get 访问器（BaseGetInternal 至 BaseGetProtInternal）、C-1a 至 C-1e，以及 S-* 的 set 访问器崩溃，与 HidePrivateApi 无关，两种设置下都发生。所以限制 ② 中 get 和 set 访问器的情形，不依赖这个开关。
+4. 没有量化关闭后的保护强度（有多少非公开成员不再被隐藏）。这是保持开启的另一侧代价，这里没有测。
+
+**未做**：没有查原因（未核对 IL）；没有测关闭后的保护强度；NestedInternalGetOnlyDto 的异常信息仍没有读取（探针只输出异常的类型名）。

@@ -536,12 +536,17 @@ dist\ctor_param_check.exe .\protected --out .\cpc-report.txt
 **限制**
 
 - 只读元数据，不运行程序，所以不知道目标程序是否真的序列化这些类型。
-- 保护版在外层类里设置非公开嵌套类的 set 访问器时会崩溃（测试程序上观察到，原因未查明）。这是 `bs.exe` 保护输出的问题，本工具检查不到。
+- 非公开类型的公开属性，保护后被 STJ 序列化为 `{}`，不报错（数据静默丢失）。只测了 STJ 和 Obfuscar 3.0.0-beta.22。项目保持 `HidePrivateApi` 开启（2A 生成的配置中一直是开启）。在探针中关闭它可以避免这一条，但会削弱保护，所以没有这样做。（规格第 15.12 节第 5 点，第 15.16 节）
+- 非公开嵌套基类的成员，被公开类的方法通过派生类调用时，保护版在运行到该调用时抛出 `MissingMethodException`（测试程序上观察到，原因未查明）。这是 `bs.exe` 保护输出的问题，本工具检查不到。测试的调用方都是外层公开类的方法。（规格第 15.15、15.17 节）
+  - 基类的 get 访问器：内部、受保护、protected internal 三种基类都会抛。
+  - 基类的 set 访问器：由外层公开类的方法设置时会抛；由 Main 设置时没有抛。
+  - 基类的普通方法：只有内部基类会抛；受保护和 protected internal 基类的普通方法没有抛。
+  - 没有被其它类派生的非公开嵌套类：没有观察到这种情况。
 - 只检查 `HidePrivateApi` 带来的影响，只测了 STJ；不检查其他库，也不检查其他混淆设置。
 - 原生 DLL 不是托管程序集，单个输入时返回 65，文件夹模式下跳过。
 - 结果只对检查时的文件有效；检查期间文件被改动时返回 70。
 
-**已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 136 PASS，0 FAIL，1 NOT RUN（E14，按决定保持）（2026-12-27，提示行改字（X6）之后；改字前为 135 PASS，嵌套类有效可见性修复之后；2026-12-25 为 126 PASS）。规格见 `src/dotnet/ctor_param_check/spec.md`。
+**已验证**：`tests/benchmarks/test_ctor_param_check.ps1` 137 PASS，0 FAIL，1 NOT RUN（E14，按决定保持；E 组 17/18）（2026-12-28，基类访问探针之后；E17 加入之前（2026-12-27，提示行改字（X6）之后）为 136 PASS；改字前为 135 PASS，嵌套类有效可见性修复之后；2026-12-25 为 126 PASS）。规格见 `src/dotnet/ctor_param_check/spec.md`。
 
 ## 18. 只读检查：platform_scan
 

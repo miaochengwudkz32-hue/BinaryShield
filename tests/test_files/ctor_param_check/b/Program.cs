@@ -37,11 +37,11 @@ namespace CtorCheck.Harness
             Run("H-GetOnlyProp", () => new GetOnlyDto(), 1);
 
             // 不列出（期望：普通版和保护版都 OK）
-            Run("N-PubPublicCtor", () => new PubPublicCtor("ann"), 1);
-            Run("N-PubRec", () => new PubRec("ann", 3), 2);
-            Run("N-ProtInnerInPublic", () => OuterPub.MakeProtInner(), 1);
-            Run("N-NoPublicInstanceProps", () => new PropEdge(), 0);
-            Run("N-InheritedFromPublic", () => new InheritedOnly { Name = "ann" }, 1);
+            Run("PublicTypePublicCtor", () => new PubPublicCtor("ann"), 1);
+            Run("PublicRecord", () => new PubRec("ann", 3), 2);
+            Run("ProtectedNestedInPublic", () => OuterPub.MakeProtInner(), 1);
+            Run("NoPublicInstanceProps", () => new PropEdge(), 0);
+            Run("PropInheritedFromPublicBase", () => new InheritedOnly { Name = "ann" }, 1);
 
             // 低（spec 10 的假设：只有构造函数被特殊标记时才相关）
             //   没有标记的低：保护版结果与普通版相同
@@ -86,28 +86,36 @@ namespace CtorCheck.Harness
 
             // 修订 4（第二轮，spec 15.12）：V-3 组。只记录（INFO），不判定。
             // T = 顶层类，N = 嵌套类，G = get 访问器，M = 普通方法。被调用的类型在 b\Probes.cs。
-            RunInfoF("V3-T1", () => V3Caller.SetFromOtherClass());
-            RunInfoF("V3-T2", () => new V3TopPub { Name = "ann" });
-            RunInfoF("V3-T3", () => V3Caller.SetInternal());
-            RunInfoF("V3-T4", () => { V3TopPub t = new V3TopPub(); t.SetSelf("ann"); return t; });
-            RunInfoF("V3-T5", () => V3TopPub.MakeSelf());
-            RunInfoF("V3-N1", () => V3Outer.MakeSet());
-            RunInfoF("V3-N2", () => new V3Outer.V3Nested { Name = "ann" });
-            RunInfoF("V3-N3", () => { V3Outer.V3Nested n = new V3Outer.V3Nested(); n.SetSelf("ann"); return n; });
-            RunInfoF("V3-G1", () => V3GetOuter.ReadNested());
-            RunInfoF("V3-M1", () => V3MethOuter.CallNested());
+            RunInfoF("TopPublicSetByOtherClass", () => V3Caller.SetFromOtherClass());
+            RunInfoF("TopPublicSetByMain", () => new V3TopPub { Name = "ann" });
+            RunInfoF("TopInternalSetByOtherClass", () => V3Caller.SetInternal());
+            RunInfoF("TopPublicSetSelfByMain", () => { V3TopPub t = new V3TopPub(); t.SetSelf("ann"); return t; });
+            RunInfoF("TopPublicMakeSelfStatic", () => V3TopPub.MakeSelf());
+            RunInfoF("NestedPublicSetByOuter", () => V3Outer.MakeSet());
+            RunInfoF("NestedPublicSetByMain", () => new V3Outer.V3Nested { Name = "ann" });
+            RunInfoF("NestedPublicSetSelfByMain", () => { V3Outer.V3Nested n = new V3Outer.V3Nested(); n.SetSelf("ann"); return n; });
+            RunInfoF("NestedPublicGetByOuter", () => V3GetOuter.ReadNested());
+            RunInfoF("NestedPublicMethodByOuter", () => V3MethOuter.CallNested());
 
-            // 修订 5（spec 15.16）：W2 组（外层公开类直接读取或调用非公开嵌套类的成员，不经反射）、G-2 和 G-3（字段，IncludeFields = true）。
-            // 只记录（INFO），不判定。W2 的类型在 b\Probes.cs 的 OuterW2；G-2 是 PubFieldDto。
-            RunInfoF("W2-G1-ReadIntGet", () => OuterW2.ReadIntGet());
-            RunInfoF("W2-M1-CallIntGet", () => OuterW2.CallIntGet());
-            RunInfoF("W2-G2-ReadProtGet", () => OuterW2.ReadProtGet());
-            RunInfoF("W2-M2-CallProtGet", () => OuterW2.CallProtGet());
-            RunInfoF("W2-S1-SetIntSet", () => OuterW2.SetIntSet());
-            RunInfoF("W2-S2-SetProtSet", () => OuterW2.SetProtSet());
-            RunInfoF("W2-T1-IntGetOnly", () => OuterW2.MakeIntGetOnly());
+            // 修订 5（spec 15.16）：嵌套类访问组（外层公开类直接读取或调用非公开嵌套类的成员，不经反射）、G-2 和 G-3（字段，IncludeFields = true）。
+            // 只记录（INFO），不判定。嵌套类访问组的类型在 b\Probes.cs 的 OuterW2；G-2 是 PubFieldDto。
+            RunInfoF("NestedInternalGet", () => OuterW2.ReadIntGet());
+            RunInfoF("NestedInternalMethod", () => OuterW2.CallIntGet());
+            RunInfoF("NestedProtectedGet", () => OuterW2.ReadProtGet());
+            RunInfoF("NestedProtectedMethod", () => OuterW2.CallProtGet());
+            RunInfoF("NestedInternalSet", () => OuterW2.SetIntSet());
+            RunInfoF("NestedProtectedSet", () => OuterW2.SetProtSet());
+            RunInfoF("NestedInternalGetOnlyDto", () => OuterW2.MakeIntGetOnly());
             RunInfo("G-2-PubField", new PubFieldDto());
             RunInfo("G-3-IntNestedField", OuterW2.MakeIntNestedField());
+
+            // 修订 6（spec 15.17）：基类访问组（嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用）。只记录（INFO），不判定。基类访问组的类型在 b\Probes.cs 的 OuterW3。
+            RunInfoF("BaseGetInternal", () => OuterW3.ReadIntBaseGet());
+            RunInfoF("BaseMethodInternal", () => OuterW3.CallIntBaseGreet());
+            RunInfoF("BaseGetProtected", () => OuterW3.ReadProtBaseGet());
+            RunInfoF("BaseMethodProtected", () => OuterW3.CallProtBaseGreet());
+            RunInfoF("BaseGetProtInternal", () => OuterW3.ReadPIBaseGet());
+            RunInfoF("BaseMethodProtInternal", () => OuterW3.CallPIBaseGreet());
             return 0;
         }
 

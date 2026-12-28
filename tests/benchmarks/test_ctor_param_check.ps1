@@ -8,9 +8,10 @@
 #           工具没有构建时，工具相关的检查会 FAIL（信息为：工具尚未构建）。
 #           B 组不依赖工具（只用 dist\bs.exe 和 STJ 测试程序）；它检验 spec 的"低"假设，
 #           以及高、不列出两类的预测（修订 1 起），和修订 3 的探针（I-1、V-1、C-1、G-1）、修订 4 的探针（NS、V-2），第二轮的探针（V-3，spec 15.12），
-#           修订 5 的探针（W2、G-2、G-3，spec 15.16）。
+#           修订 5 的探针（嵌套类访问、G-2、G-3，spec 15.16）。
+#           修订 6 的探针（基类访问，spec 15.17）。
 #
-# 结果状态: PASS / FAIL；INFO = 只记录、不判定（B 组的 G-1、V-2 的 S-* 行、V-3 的 V3-* 行，以及 W2、G-2、G-3 行）；NOT RUN = 条件没有出现（E14、E15），不算通过。
+# 结果状态: PASS / FAIL；INFO = 只记录、不判定（B 组的 G-1、V-2 的 S-* 行、V-3 的探针行，以及嵌套类访问探针、G-2、G-3 和基类访问探针行）；NOT RUN = 条件没有出现（E14、E15），不算通过。
 #
 # 组别:
 #   A  分类：CtorCheckA.dll（由 tests\test_files\ctor_param_check\a\Types.cs 编译）的每个类型的类别、
@@ -715,11 +716,12 @@ try {
     $protMap = @{}
     if ($null -ne $protRun) { $protMap = Get-Cases $protRun.Out }
     # 用例总数：修订 1 之前 18 个；修订 3 新增 I-1、V-1a/b/c、C-1a–e、G-1（INFO）共 10 个 → 28；
-    #   修订 4 新增 NS-1–5（5 个，判定）和 V-2 的 S-*（10 个，INFO）→ 43。第二轮（spec 15.12）新增 V-3 的 V3-*（10 个，INFO）→ 53。INFO 共 21 个（G-1、S-* 和 V3-*）。
-    # 修订 5（spec 15.16）：新增 W2-*（7 个）、G-2、G-3（共 9 个，INFO）→ 62；INFO 共 30 个。
-    $bCaseTotal = 62
-    Check 'B' ('B0-3 普通版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 30 个 INFO）') (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMap.Count -eq $bCaseTotal)) ((Get-RunNote $plainRun) + '；用例数 ' + $plainMap.Count)
-    Check 'B' ('B0-4 保护版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 30 个 INFO；修订 4：创建对象的异常不再让程序退出）') (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMap.Count -eq $bCaseTotal)) ((Get-RunNote $protRun) + '；用例数 ' + $protMap.Count)
+    #   修订 4 新增 NS-1–5（5 个，判定）和 V-2 的 S-*（10 个，INFO）→ 43。第二轮（spec 15.12）新增 V-3 的探针（10 个，INFO）→ 53。INFO 共 21 个（G-1、S-* 和 V-3 探针）。
+    # 修订 5（spec 15.16）：新增嵌套类访问探针（7 个）、G-2、G-3（共 9 个，INFO）→ 62；INFO 共 30 个。
+    # 修订 6（spec 15.17）：新增基类访问探针（6 个，INFO）→ 68；INFO 共 36 个。
+    $bCaseTotal = 68
+    Check 'B' ('B0-3 普通版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 36 个 INFO）') (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMap.Count -eq $bCaseTotal)) ((Get-RunNote $plainRun) + '；用例数 ' + $plainMap.Count)
+    Check 'B' ('B0-4 保护版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 36 个 INFO；修订 4：创建对象的异常不再让程序退出）') (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMap.Count -eq $bCaseTotal)) ((Get-RunNote $protRun) + '；用例数 ' + $protMap.Count)
 
     # 期望（spec 11 B 组，修订 1）：高（包括原来的中）→ 保护版失败、普通版成功；不列出 → 保护版成功。
     # 低（spec 5.3 的假设）：没有标记 → 保护版结果与普通版相同；带 [JsonConstructor] 标记 → 普通版 OK、保护版 FAIL。
@@ -746,11 +748,11 @@ try {
         @{ Id = 'H-MidRisk';            Cat = '高（原中，已并入）'; Plain = 'OK'; Prot = 'FAIL' }
         @{ Id = 'H-InternalPropsOnly';  Cat = '高（只有公开属性）'; Plain = 'OK'; Prot = 'FAIL' }
         @{ Id = 'H-GetOnlyProp';        Cat = '高（只读公开属性）'; Plain = 'OK'; Prot = 'FAIL' }
-        @{ Id = 'N-PubPublicCtor';      Cat = '不列出'; Plain = 'OK';  Prot = 'OK' }
-        @{ Id = 'N-PubRec';             Cat = '不列出'; Plain = 'OK';  Prot = 'OK' }
-        @{ Id = 'N-ProtInnerInPublic';  Cat = '不列出'; Plain = 'OK';  Prot = 'OK' }
-        @{ Id = 'N-NoPublicInstanceProps'; Cat = '不列出（没有可计入的公开实例属性）'; Plain = 'OK'; Prot = 'OK' }
-        @{ Id = 'N-InheritedFromPublic'; Cat = '不列出（属性声明在公开基类上）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'PublicTypePublicCtor';      Cat = '不列出'; Plain = 'OK';  Prot = 'OK' }
+        @{ Id = 'PublicRecord';             Cat = '不列出'; Plain = 'OK';  Prot = 'OK' }
+        @{ Id = 'ProtectedNestedInPublic';  Cat = '不列出'; Plain = 'OK';  Prot = 'OK' }
+        @{ Id = 'NoPublicInstanceProps'; Cat = '不列出（没有可计入的公开实例属性）'; Plain = 'OK'; Prot = 'OK' }
+        @{ Id = 'PropInheritedFromPublicBase'; Cat = '不列出（属性声明在公开基类上）'; Plain = 'OK'; Prot = 'OK' }
         @{ Id = 'L-PubLowInternalCtor'; Cat = '低';     Plain = 'ANY'; Prot = 'SAME' }
         @{ Id = 'L-SealedPubRec';       Cat = '低';     Plain = 'ANY'; Prot = 'SAME' }
         @{ Id = 'L-AnnotatedInternal';  Cat = '低（标记 [JsonConstructor]）'; Plain = 'OK'; Prot = 'FAIL' }
@@ -815,8 +817,8 @@ try {
     }
 
     # V-3（修订 4 第二轮，spec 15.12）：set 方法的崩溃范围（顶层类、类自己的 set、嵌套类的 get 和普通方法）。只记录，不判定。
-    # V3-T*：顶层类；V3-N1 外层类设置，V3-N2 Main 设置，V3-N3 嵌套类自己设置；V3-G1 外层类读取 get；V3-M1 外层类调用普通方法。
-    foreach ($vid in @('V3-T1', 'V3-T2', 'V3-T3', 'V3-T4', 'V3-T5', 'V3-N1', 'V3-N2', 'V3-N3', 'V3-G1', 'V3-M1')) {
+    # 顶层类（5 个用例：TopPublicSetByOtherClass、TopPublicSetByMain、TopInternalSetByOtherClass、TopPublicSetSelfByMain、TopPublicMakeSelfStatic）；NestedPublicSetByOuter 外层类设置，NestedPublicSetByMain Main 设置，NestedPublicSetSelfByMain 嵌套类自己设置；NestedPublicGetByOuter 外层类读取 get；NestedPublicMethodByOuter 外层类调用普通方法。
+    foreach ($vid in @('TopPublicSetByOtherClass', 'TopPublicSetByMain', 'TopInternalSetByOtherClass', 'TopPublicSetSelfByMain', 'TopPublicMakeSelfStatic', 'NestedPublicSetByOuter', 'NestedPublicSetByMain', 'NestedPublicSetSelfByMain', 'NestedPublicGetByOuter', 'NestedPublicMethodByOuter')) {
         $vp = $plainMap[$vid]
         $vq = $protMap[$vid]
         $vpText = '无输出'
@@ -826,9 +828,9 @@ try {
         Info 'B' ('B ' + $vid + '（V-3 set 方法的崩溃范围，第二轮，只记录，spec 15.12）') ('普通版 ' + $vpText + '；保护版 ' + $vqText)
     }
 
-    # W2、G-2、G-3（修订 5，spec 15.16）：外层公开类直接访问非公开嵌套类的成员，以及 IncludeFields 下的字段。只记录，不判定。
+    # 嵌套类访问、G-2、G-3（修订 5，spec 15.16）：外层公开类直接访问非公开嵌套类的成员，以及 IncludeFields 下的字段。只记录，不判定。
     # 预测写在 spec 15.16（运行前写下）；这里只记录实际输出。
-    foreach ($wid in @('W2-G1-ReadIntGet', 'W2-M1-CallIntGet', 'W2-G2-ReadProtGet', 'W2-M2-CallProtGet', 'W2-S1-SetIntSet', 'W2-S2-SetProtSet', 'W2-T1-IntGetOnly', 'G-2-PubField', 'G-3-IntNestedField')) {
+    foreach ($wid in @('NestedInternalGet', 'NestedInternalMethod', 'NestedProtectedGet', 'NestedProtectedMethod', 'NestedInternalSet', 'NestedProtectedSet', 'NestedInternalGetOnlyDto', 'G-2-PubField', 'G-3-IntNestedField')) {
         $wp = $plainMap[$wid]
         $wq = $protMap[$wid]
         $wpText = '无输出'
@@ -836,6 +838,17 @@ try {
         $wqText = '无输出'
         if ($null -ne $wq) { $wqText = $wq.Detail }
         Info 'B' ('B ' + $wid + '（spec 15.16，只记录，不判定）') ('普通版 ' + $wpText + '；保护版 ' + $wqText)
+    }
+
+    # 基类访问（修订 6，spec 15.17）：嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用。只记录，不判定。
+    foreach ($tid in @('BaseGetInternal', 'BaseMethodInternal', 'BaseGetProtected', 'BaseMethodProtected', 'BaseGetProtInternal', 'BaseMethodProtInternal')) {
+        $tp = $plainMap[$tid]
+        $tq = $protMap[$tid]
+        $tpText = '无输出'
+        if ($null -ne $tp) { $tpText = $tp.Detail }
+        $tqText = '无输出'
+        if ($null -ne $tq) { $tqText = $tq.Detail }
+        Info 'B' ('B ' + $tid + '（spec 15.17，只记录，不判定）') ('普通版 ' + $tpText + '；保护版 ' + $tqText)
     }
 
     $btRes = $null

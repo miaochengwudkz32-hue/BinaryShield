@@ -87,8 +87,8 @@ namespace CtorCheck.Probe
         public static object MakeSIDer() { return new SIDer { Name = "ann" }; }
     }
 
-    // V-3（修订 4，spec 15.12）：set 方法的崩溃范围，第二轮。调用方在 Program.cs 的 V3-* 行（只记录，不判定）。
-    // 顶层公开类：被另一个类设置（V3-T1）、被 Main 设置（V3-T2）、被自己设置（V3-T4、V3-T5）
+    // V-3（修订 4，spec 15.12）：set 方法的崩溃范围，第二轮。调用方在 Program.cs 的 V-3 探针行（只记录，不判定）。
+    // 顶层公开类：被另一个类设置（TopPublicSetByOtherClass）、被 Main 设置（TopPublicSetByMain）、被自己设置（TopPublicSetSelfByMain、TopPublicMakeSelfStatic）
     public class V3TopPub
     {
         public string Name { get; set; }
@@ -96,20 +96,20 @@ namespace CtorCheck.Probe
         public static object MakeSelf() { V3TopPub t = new V3TopPub(); t.Name = "ann"; return t; }
     }
 
-    // 顶层内部类：被另一个类设置（V3-T3，预测 JSON 为 {}）
+    // 顶层内部类：被另一个类设置（TopInternalSetByOtherClass，预测 JSON 为 {}）
     internal class V3TopInt
     {
         public string Name { get; set; }
     }
 
-    // 另一个顶层类里的工厂方法：设置 V3TopPub（V3-T1）和 V3TopInt（V3-T3）
+    // 另一个顶层类里的工厂方法：设置 V3TopPub（TopPublicSetByOtherClass）和 V3TopInt（TopInternalSetByOtherClass）
     public static class V3Caller
     {
         public static object SetFromOtherClass() { return new V3TopPub { Name = "ann" }; }
         public static object SetInternal() { return new V3TopInt { Name = "ann" }; }
     }
 
-    // 外层类 V3Outer，里面是公开嵌套类 V3Nested：外层类设置（V3-N1）、Main 设置（V3-N2）、嵌套类自己设置（V3-N3）
+    // 外层类 V3Outer，里面是公开嵌套类 V3Nested：外层类设置（NestedPublicSetByOuter）、Main 设置（NestedPublicSetByMain）、嵌套类自己设置（NestedPublicSetSelfByMain）
     public class V3Outer
     {
         public class V3Nested
@@ -121,7 +121,7 @@ namespace CtorCheck.Probe
         public static object MakeSet() { V3Nested n = new V3Nested(); n.Name = "ann"; return n; }
     }
 
-    // 外层类 V3GetOuter，里面是公开嵌套类 V3GetNested（只读，用构造函数创建）：外层类读取 get 访问器（V3-G1）
+    // 外层类 V3GetOuter，里面是公开嵌套类 V3GetNested（只读，用构造函数创建）：外层类读取 get 访问器（NestedPublicGetByOuter）
     public class V3GetOuter
     {
         public class V3GetNested
@@ -134,7 +134,7 @@ namespace CtorCheck.Probe
         public static object ReadNested() { return new V3GetNested("ann").Name; }
     }
 
-    // 外层类 V3MethOuter，里面是公开嵌套类 V3MethNested：外层类调用普通方法（V3-M1）
+    // 外层类 V3MethOuter，里面是公开嵌套类 V3MethNested：外层类调用普通方法（NestedPublicMethodByOuter）
     public class V3MethOuter
     {
         public class V3MethNested
@@ -145,7 +145,7 @@ namespace CtorCheck.Probe
         public static object CallNested() { return new V3MethNested().Greet(); }
     }
 
-    // W2（修订 5，spec 15.16）：外层公开类直接读取或调用非公开嵌套类的成员（不经反射）。只记录（INFO）。
+    // 嵌套类访问（修订 5，spec 15.16）：外层公开类直接读取或调用非公开嵌套类的成员（不经反射）。只记录（INFO）。
     // 非基类：没有其它类型从这些嵌套类派生，所以它们不在"基类"的情形里。
     public class OuterW2
     {
@@ -201,6 +201,25 @@ namespace CtorCheck.Probe
         public static object SetProtSet() { return new ProtSet { Name = "ann" }; }
         public static object MakeIntGetOnly() { return new IntGetOnly("ann"); }
         public static object MakeIntNestedField() { return new IntNestedFieldDto(); }
+    }
+
+    // 基类访问（修订 6，spec 15.17）：嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用（不经反射）。只记录（INFO），不判定。
+    // 每种访问级别一组：基类（只读公开属性 Name 与普通方法 Greet()）加派生类（没有自己的成员）。
+    public class OuterW3
+    {
+        internal class IntBase { public string Name { get { return "ann"; } } public string Greet() { return "hi"; } }
+        internal class IntDer : IntBase { }
+        protected class ProtBase { public string Name { get { return "ann"; } } public string Greet() { return "hi"; } }
+        protected class ProtDer : ProtBase { }
+        protected internal class PIBase { public string Name { get { return "ann"; } } public string Greet() { return "hi"; } }
+        protected internal class PIDer : PIBase { }
+
+        public static object ReadIntBaseGet() { return new IntDer().Name; }
+        public static object CallIntBaseGreet() { return new IntDer().Greet(); }
+        public static object ReadProtBaseGet() { return new ProtDer().Name; }
+        public static object CallProtBaseGreet() { return new ProtDer().Greet(); }
+        public static object ReadPIBaseGet() { return new PIDer().Name; }
+        public static object CallPIBaseGreet() { return new PIDer().Greet(); }
     }
 
     // G-2（修订 5，spec 15.16）：公开类、公开字段（IncludeFields = true）。KeepPublicApi 应保留字段名。
