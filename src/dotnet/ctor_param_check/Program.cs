@@ -1,5 +1,5 @@
 ﻿// ctor_param_check：只读检查 .NET 程序集中"非公开"类型的带参数构造函数和公开属性。
-// 规格：src\dotnet\ctor_param_check\spec.md（修订 4，见第 15 节）。依赖：dnlib 4.5.0（与 module_1a 相同，见 build.ps1）。
+// 规格：src\dotnet\ctor_param_check\spec.md（见第 15 节）。依赖：dnlib 4.5.0（与 module_1a 相同，见 build.ps1）。
 // 输入文件读入内存后用 dnlib 解析元数据；不加载、不执行输入程序集；不修改输入。
 // 退出码：0 完成；64 用法错误；65 不是可读的托管 .NET 程序集；66 无法读取；70 内部错误；73 无法写出报告。
 using System;

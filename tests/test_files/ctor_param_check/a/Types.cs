@@ -17,7 +17,7 @@ namespace CtorCheck.Fixture
         public int Count { get; }
     }
 
-    // A：内部类，有 public 无参构造函数，也有带参数的构造函数 → 高（修订 1 前是"中"，中已并入高）。B 组 H-MidRisk。
+    // A：内部类，有 public 无参构造函数，也有带参数的构造函数 → 高（前是"中"，中已并入高）。B 组 H-MidRisk。
     internal sealed class MidRisk
     {
         public MidRisk() { }
@@ -25,7 +25,7 @@ namespace CtorCheck.Fixture
         public string Name { get; set; }
     }
 
-    // A：内部类，只有默认构造函数，但有公开属性 → 高（只靠公开属性；修订 1 起列出）。
+    // A：内部类，只有默认构造函数，但有公开属性 → 高（只靠公开属性；起列出）。
     // 保护后 STJ 把它序列化成 {}（不报错，数据静默丢失）。B 组 H-InternalPropsOnly 验证这一点（2026-12-24）。
     internal sealed class InternalDto
     {

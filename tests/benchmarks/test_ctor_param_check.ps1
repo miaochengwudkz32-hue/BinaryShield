@@ -1,4 +1,4 @@
-﻿# ctor_param_check 基准（修订 4，2026-12-25；第二轮含 V-3，spec 15.12）
+﻿# ctor_param_check 基准（2026-12-25；第二轮含 V-3，spec 15.12）
 # spec: src\dotnet\ctor_param_check\spec.md 第 11 节和第 15 节
 #
 # 用法:  powershell -ExecutionPolicy Bypass -File tests\benchmarks\test_ctor_param_check.ps1 [-KeepWork]
@@ -7,9 +7,9 @@
 # 被测工具: src\dotnet\ctor_param_check\ctor_param_check.exe（由 build.ps1 编译）。
 #           工具没有构建时，工具相关的检查会 FAIL（信息为：工具尚未构建）。
 #           B 组不依赖工具（只用 dist\bs.exe 和 STJ 测试程序）；它检验 spec 的"低"假设，
-#           以及高、不列出两类的预测（修订 1 起），和修订 3 的探针（I-1、V-1、C-1、G-1）、修订 4 的探针（NS、V-2），第二轮的探针（V-3，spec 15.12），
-#           修订 5 的探针（嵌套类访问、G-2、G-3，spec 15.16）。
-#           修订 6 的探针（基类访问，spec 15.17）。
+#           以及高、不列出两类的预测（起），和的探针（I-1、V-1、C-1、G-1）、的探针（NS、V-2），第二轮的探针（V-3，spec 15.12），
+#           的探针（嵌套类访问、G-2、G-3，spec 15.16）。
+#           的探针（基类访问，spec 15.17）。
 #
 # 结果状态: PASS / FAIL；INFO = 只记录、不判定（B 组的 G-1、V-2 的 S-* 行、V-3 的探针行，以及嵌套类访问探针、G-2、G-3 和基类访问探针行）；NOT RUN = 条件没有出现（E14、E15），不算通过。
 #
@@ -17,14 +17,14 @@
 #   A  分类：CtorCheckA.dll（由 tests\test_files\ctor_param_check\a\Types.cs 编译）的每个类型的类别、
 #      构造函数参数名、公开属性名、跳过计数、汇总、报告格式
 #   I  接口（spec 15.1）：CtorCheckEdge.dll（由 edge\Edge.cs 编译）里，接口不列出，计入跳过计数的"接口"
-#   V  protected internal 与 private protected（spec 15.2）；构造函数行写访问级别（D8）；protected internal 不列出（D10，修订 4）
+#   V  protected internal 与 private protected（spec 15.2）；构造函数行写访问级别（D8）；protected internal 不列出（D10）
 #   G  字段（spec 15.3）：字段不列出，不计数
-#   C  继承（spec 15.4）：修订 4 按 D10，protected internal 基类的派生类不列出；D4 规则 2（非公开派生类继承非公开基类的公开属性）留在高组并写继承行，不设继承组，汇总行不写继承数
+#   C  继承（spec 15.4）：按 D10，protected internal 基类的派生类不列出；D4 规则 2（非公开派生类继承非公开基类的公开属性）留在高组并写继承行，不设继承组，汇总行不写继承数
 #   N  嵌套类的有效可见性（spec 15.4 第 2 条，2026-12-27）：n\Nested.cs 编译成 CtorCheckN.dll（SETUP-4）；
 #      internal 外层里的公开嵌套类，以及派生自非公开嵌套基类的类，按有效可见性计入规则 2（N1–N4、N6–N7 修复前应 FAIL，N5、N8 修复前后都应 PASS）
 #   X  Avalonia 提示行（spec 15.5）：只在引用了 Avalonia* 程序集、且文件名不以 Avalonia 开头的 DLL 里出现；文字写"本段列出的"（X6）
 #   B  与 STJ 对照：b\Program.cs 发布后用 bs.exe 保护，普通版和保护版各运行一次，比较往返结果；
-#      修订 4 加 NS 组（只读基类，判定）、V-2 组（set 方法的崩溃范围，只记录，spec 15.11）和 V-3 组（第二轮，只记录，spec 15.12）
+#      加 NS 组（只读基类，判定）、V-2 组（set 方法的崩溃范围，只记录，spec 15.11）和 V-3 组（第二轮，只记录，spec 15.12）
 #   R  只读：输入的 SHA256 与文件列表前后不变；--out 位于输入文件夹之内 → 64 且不写文件
 #   E  退出码：66 / 65 / 0+WARN / 64 / 73；被独占锁定 → 66；E14–E16（spec 15.6）；E17 标准输出的管道已关闭 → 73
 #   F  文件夹：只看第一层的 DLL；路径含空格
@@ -357,7 +357,7 @@ try {
         Check 'SETUP' '准备测试输入（构建 CtorCheckA、csc 合成程序集、复制输入）' $true ''
     }
 
-    # SETUP-2：修订 3 的边缘情况类型（edge\Edge.cs，I、V、G、C 组的分类输入；B 组也用它）
+    # SETUP-2：的边缘情况类型（edge\Edge.cs，I、V、G、C 组的分类输入；B 组也用它）
     $outEdge = Join-Path $work 'out_edge'
     $bEdge = $null
     try {
@@ -368,7 +368,7 @@ try {
     catch { $edgeBuildOk = $false }
     $edgeDetail = '没有运行'
     if ($null -ne $bEdge) { $edgeDetail = ('退出码 ' + $bEdge.Code + ' ' + (Short ($bEdge.Out + ' ' + $bEdge.Err))) }
-    Check 'SETUP' 'SETUP-2 构建 CtorCheckEdge.dll（edge\Edge.cs，修订 3 的边缘情况类型）' $edgeBuildOk $edgeDetail
+    Check 'SETUP' 'SETUP-2 构建 CtorCheckEdge.dll（edge\Edge.cs，的边缘情况类型）' $edgeBuildOk $edgeDetail
 
     # SETUP-3：X 组的假程序集。Avalonia.Stub.dll 的文件名以 Avalonia 开头；UsesAvalonia.dll 引用它；
     # Avalonia.UsesStub.dll 也引用它，但文件名以 Avalonia 开头（测"文件名"规则，spec 15.5）。
@@ -532,7 +532,7 @@ try {
     Check 'I' 'I4 跳过行写出"接口 2 个"（IFoo、IPubFoo 有公开属性；IMarker 没有属性，不计）' (($null -ne $skipEdge) -and ($skipEdge.If -eq 2)) ('接口计数 ' + $ifGot + '；' + $edgeNote)
     Check 'I' 'I5 跳过行仍写出 Avalonia 规则跳过 1（AvBase；只计数）' (($null -ne $skipEdge) -and ($skipEdge.Av -eq 1)) $edgeNote
 
-    # ================= V protected internal / private protected（spec 15.2；修订 4：D10、D8）=================
+    # ================= V protected internal / private protected（spec 15.2；D10、D8）=================
     # D10：protected internal 按实测不列出（V-1a、V-1c 的保护版参数名和属性都保留）。
     $icV = Get-ItemByName $blkEdge 'CtorCheck.Edge.InternalPICtor'
     Check 'V' 'V1 OuterV/PI（protected internal 嵌套类，带参数构造函数）：不列出（D10）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterV/PI') $edgeNote
@@ -552,7 +552,7 @@ try {
     Check 'G' 'G2 OnlyFieldsDto（只有公开字段）：不列出' ($listedEdge -cnotcontains 'CtorCheck.Edge.OnlyFieldsDto') $edgeNote
     Check 'G' 'G3 报告里没有字段相关的行（字段不分类，报告不变）' (($null -ne $textEdge) -and (-not $textEdge.Contains('字段'))) $edgeNote
 
-    # ================= C 继承（spec 15.4；修订 4：D10，继承组 D4 暂缓，见 15.11）=================
+    # ================= C 继承（spec 15.4；D10，继承组 D4 暂缓，见 15.11）=================
     # D10：protected internal 基类按公开处理，它的公开属性不计入。所以 C1–C4、C7 都不列出。
     # 继承组（[高·继承]）暂时没有成员：D4 规则 1 不可能出现（CS0060），规则 2 的情形 Edge.cs 里没有。
     Check 'C' 'C1 BaseC（protected internal 基类，声明了公开属性 Name）：不列出（D10）' ($listedEdge -cnotcontains 'CtorCheck.Edge.OuterC/BaseC') $edgeNote
@@ -571,8 +571,8 @@ try {
         $gotLow = @($blkEdge.Items | Where-Object { $_.Cat -eq '低' } | ForEach-Object { $_.Name } | Sort-Object)
         $gotInh = @($blkEdge.Items | Where-Object { $_.Cat -eq '继承' } | ForEach-Object { $_.Name } | Sort-Object)
     }
-    # 修订 4（D10）：protected internal 按公开处理，不列出。
-    # 修订 4（D4 规则 2，2026-12-25 确认）：非公开派生类继承非公开基类的公开属性，留在高组（写继承行），不设继承组。
+    # D10：protected internal 按公开处理，不列出。
+    # D4 规则 2，2026-12-25 确认：非公开派生类继承非公开基类的公开属性，留在高组（写继承行），不设继承组。
     $wantHigh = @('CtorCheck.Edge.FieldAndProp', 'CtorCheck.Edge.FooInt', 'CtorCheck.Edge.InhBaseInt', 'CtorCheck.Edge.InhDerivedInt', 'CtorCheck.Edge.InternalPICtor', 'CtorCheck.Edge.OuterPP/PP', 'CtorCheck.Edge.PIMixed' | Sort-Object)
     $wantLow = @()
     $wantInh = @()
@@ -582,8 +582,8 @@ try {
     if ($null -ne $blkEdge) { $sumE = $blkEdge.Summary }
     $sumEText = '无汇总行'
     if ($null -ne $sumE) { $sumEText = ('高 ' + $sumE.High + '，低 ' + $sumE.Low) }
-    Check 'C' 'C9 汇总行写 "汇总: 高 7，低 0"（修订 4：继承行不计数，D4 规则 2）' (($null -ne $sumE) -and ($sumE.High -eq 7) -and ($sumE.Low -eq 0)) ($sumEText + '；' + $edgeNote)
-    # C10（修订 4，D4 规则 2，2026-12-25 确认）：InhDerivedInt 没有自己的属性，继承非公开基类 InhBaseInt 的公开属性 Name。
+    Check 'C' 'C9 汇总行写 "汇总: 高 7，低 0"（继承行不计数，D4 规则 2）' (($null -ne $sumE) -and ($sumE.High -eq 7) -and ($sumE.Low -eq 0)) ($sumEText + '；' + $edgeNote)
+    # C10（D4 规则 2，2026-12-25 确认）：InhDerivedInt 没有自己的属性，继承非公开基类 InhBaseInt 的公开属性 Name。
     # 报告应写：高，标签 [internal]，并有一行"继承的公开属性（声明在 CtorCheck.Edge.InhBaseInt 上）: Name"。
     $idInh = Get-ItemByName $blkEdge 'CtorCheck.Edge.InhDerivedInt'
     $c10ok = (($null -ne $idInh) -and ($idInh.Cat -eq '高') -and ($idInh.Vis -eq 'internal') -and ($idInh.InhBase -ceq 'CtorCheck.Edge.InhBaseInt') -and (($idInh.InhProps -join ', ') -ceq 'Name'))
@@ -715,28 +715,28 @@ try {
     if ($null -ne $plainRun) { $plainMap = Get-Cases $plainRun.Out }
     $protMap = @{}
     if ($null -ne $protRun) { $protMap = Get-Cases $protRun.Out }
-    # 用例总数：修订 1 之前 18 个；修订 3 新增 I-1、V-1a/b/c、C-1a–e、G-1（INFO）共 10 个 → 28；
-    #   修订 4 新增 NS-1–5（5 个，判定）和 V-2 的 S-*（10 个，INFO）→ 43。第二轮（spec 15.12）新增 V-3 的探针（10 个，INFO）→ 53。INFO 共 21 个（G-1、S-* 和 V-3 探针）。
-    # 修订 5（spec 15.16）：新增嵌套类访问探针（7 个）、G-2、G-3（共 9 个，INFO）→ 62；INFO 共 30 个。
-    # 修订 6（spec 15.17）：新增基类访问探针（6 个，INFO）→ 68；INFO 共 36 个。
+    # 用例总数：之前 18 个；新增 I-1、V-1a/b/c、C-1a–e、G-1（INFO）共 10 个 → 28；
+    #   新增 NS-1–5（5 个，判定）和 V-2 的 S-*（10 个，INFO）→ 43。第二轮（spec 15.12）新增 V-3 的探针（10 个，INFO）→ 53。INFO 共 21 个（G-1、S-* 和 V-3 探针）。
+    # spec 15.16：新增嵌套类访问探针（7 个）、G-2、G-3（共 9 个，INFO）→ 62；INFO 共 30 个。
+    # spec 15.17：新增基类访问探针（6 个，INFO）→ 68；INFO 共 36 个。
     $bCaseTotal = 68
     Check 'B' ('B0-3 普通版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 36 个 INFO）') (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMap.Count -eq $bCaseTotal)) ((Get-RunNote $plainRun) + '；用例数 ' + $plainMap.Count)
-    Check 'B' ('B0-4 保护版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 36 个 INFO；修订 4：创建对象的异常不再让程序退出）') (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMap.Count -eq $bCaseTotal)) ((Get-RunNote $protRun) + '；用例数 ' + $protMap.Count)
+    Check 'B' ('B0-4 保护版运行：退出码 0，输出 ' + $bCaseTotal + ' 行 CASE（含 36 个 INFO；创建对象的异常不再让程序退出）') (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMap.Count -eq $bCaseTotal)) ((Get-RunNote $protRun) + '；用例数 ' + $protMap.Count)
 
-    # 期望（spec 11 B 组，修订 1）：高（包括原来的中）→ 保护版失败、普通版成功；不列出 → 保护版成功。
+    # 期望（spec 11 B 组）：高（包括原来的中）→ 保护版失败、普通版成功；不列出 → 保护版成功。
     # 低（spec 5.3 的假设）：没有标记 → 保护版结果与普通版相同；带 [JsonConstructor] 标记 → 普通版 OK、保护版 FAIL。
-    # 修订 3（spec 15）：I-1（接口，只做序列化）普通版和保护版 OK；V-1b 与普通版相同。
-    # 修订 4（spec 15.11）：
-    #   V-1a、V-1c 保护版 OK（D10：protected internal 不被隐藏，参数名和属性保留）。修订 3 的预测（V-1a、V-1c 保护版 FAIL）与实测相反。
+    # spec 15：I-1（接口，只做序列化）普通版和保护版 OK；V-1b 与普通版相同。
+    # spec 15.11：
+    #   V-1a、V-1c 保护版 OK（D10：protected internal 不被隐藏，参数名和属性保留）。的预测（V-1a、V-1c 保护版 FAIL）与实测相反。
     #   C-1a–e 保护版 FAIL，原因 create:MissingMethodException：外层类里调用基类的 set 方法时抛出。这不是 STJ 的问题，
-    #     工具的分类检查也看不到它。修订 3 的预测（C-1d、C-1e 保护版 OK）与实测不符。
+    #     工具的分类检查也看不到它。的预测（C-1d、C-1e 保护版 OK）与实测不符。
     #   NS-1、NS-2、NS-4 保护版 OK（基类只有 get，没有 set）；NS-3、NS-5 保护版 FAIL，原因 PropCount0Expected1（内部类的只读公开属性被隐藏）。
     #   S-*（V-2）只记录，不判定：见 G-1 之后的 INFO 循环。
     # 判断：往返结果相同，且 JSON 的属性数量等于期望（属性名不比较，因为 Obfuscar 可能改名）。
     # 历史（2026-12-24）：第一次红跑时 L-AnnotatedInternal 的期望写成"相同"，与假设矛盾，已改正；
     #   H-Pt 的往返比较原先不查属性数量，`{}` 被当成 OK，已加属性数量检查。
-    #   修订 1 之前的红跑：中的样例（H-MidRisk）和只有公开属性的内部类（H-InternalPropsOnly）保护后都是 {}，与当时的预测相反；
-    #   修订 1 把它们归入高，期望表随之更新。
+    #   之前的红跑：中的样例（H-MidRisk）和只有公开属性的内部类（H-InternalPropsOnly）保护后都是 {}，与当时的预测相反；
+    #   把它们归入高，期望表随之更新。
     $bCases = @(
         @{ Id = 'H-OnlyParam';          Cat = '高';     Plain = 'OK';  Prot = 'FAIL' }
         @{ Id = 'H-AnonProps';          Cat = '高';     Plain = 'OK';  Prot = 'FAIL' }
@@ -804,7 +804,7 @@ try {
     if ($null -ne $g1q) { $g1qText = $g1q.Detail }
     Info 'B' 'B G-1-OnlyFieldsDto（IncludeFields = true；只记录，不判定，spec 15.3 / D3）' ('普通版 ' + $g1pText + '；保护版 ' + $g1qText)
 
-    # V-2（修订 4，D11，spec 15.11）：set 方法的崩溃范围。只记录，不判定。
+    # V-2（D11，spec 15.11）：set 方法的崩溃范围。只记录，不判定。
     # S-PI-1/2、S-P-1/2、S-I-1/2：set 写在外层类 OuterS 的工厂方法里；S-PI-3/4、S-I-3/4：set 写在 Main（Program.cs）里。
     foreach ($sid in @('S-PI-1', 'S-PI-2', 'S-PI-3', 'S-PI-4', 'S-P-1', 'S-P-2', 'S-I-1', 'S-I-2', 'S-I-3', 'S-I-4')) {
         $sp = $plainMap[$sid]
@@ -816,7 +816,7 @@ try {
         Info 'B' ('B ' + $sid + '（V-2 set 方法的崩溃范围，只记录，spec 15.11）') ('普通版 ' + $spText + '；保护版 ' + $sqText)
     }
 
-    # V-3（修订 4 第二轮，spec 15.12）：set 方法的崩溃范围（顶层类、类自己的 set、嵌套类的 get 和普通方法）。只记录，不判定。
+    # V-3（第二轮，spec 15.12）：set 方法的崩溃范围（顶层类、类自己的 set、嵌套类的 get 和普通方法）。只记录，不判定。
     # 顶层类（5 个用例：TopPublicSetByOtherClass、TopPublicSetByMain、TopInternalSetByOtherClass、TopPublicSetSelfByMain、TopPublicMakeSelfStatic）；NestedPublicSetByOuter 外层类设置，NestedPublicSetByMain Main 设置，NestedPublicSetSelfByMain 嵌套类自己设置；NestedPublicGetByOuter 外层类读取 get；NestedPublicMethodByOuter 外层类调用普通方法。
     foreach ($vid in @('TopPublicSetByOtherClass', 'TopPublicSetByMain', 'TopInternalSetByOtherClass', 'TopPublicSetSelfByMain', 'TopPublicMakeSelfStatic', 'NestedPublicSetByOuter', 'NestedPublicSetByMain', 'NestedPublicSetSelfByMain', 'NestedPublicGetByOuter', 'NestedPublicMethodByOuter')) {
         $vp = $plainMap[$vid]
@@ -828,7 +828,7 @@ try {
         Info 'B' ('B ' + $vid + '（V-3 set 方法的崩溃范围，第二轮，只记录，spec 15.12）') ('普通版 ' + $vpText + '；保护版 ' + $vqText)
     }
 
-    # 嵌套类访问、G-2、G-3（修订 5，spec 15.16）：外层公开类直接访问非公开嵌套类的成员，以及 IncludeFields 下的字段。只记录，不判定。
+    # 嵌套类访问、G-2、G-3（spec 15.16）：外层公开类直接访问非公开嵌套类的成员，以及 IncludeFields 下的字段。只记录，不判定。
     # 预测写在 spec 15.16（运行前写下）；这里只记录实际输出。
     foreach ($wid in @('NestedInternalGet', 'NestedInternalMethod', 'NestedProtectedGet', 'NestedProtectedMethod', 'NestedInternalSet', 'NestedProtectedSet', 'NestedInternalGetOnlyDto', 'G-2-PubField', 'G-3-IntNestedField')) {
         $wp = $plainMap[$wid]
@@ -840,7 +840,7 @@ try {
         Info 'B' ('B ' + $wid + '（spec 15.16，只记录，不判定）') ('普通版 ' + $wpText + '；保护版 ' + $wqText)
     }
 
-    # 基类访问（修订 6，spec 15.17）：嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用。只记录，不判定。
+    # 基类访问（spec 15.17）：嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用。只记录，不判定。
     foreach ($tid in @('BaseGetInternal', 'BaseMethodInternal', 'BaseGetProtected', 'BaseMethodProtected', 'BaseGetProtInternal', 'BaseMethodProtInternal')) {
         $tp = $plainMap[$tid]
         $tq = $protMap[$tid]

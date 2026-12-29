@@ -1,4 +1,4 @@
-// ctor_param_check 基准 B 组的附加探针（修订 4，spec 第 15.11 节；D11、D12）。
+// ctor_param_check 基准 B 组的附加探针（spec 第 15.11 节；D11、D12）。
 // 只由 b\CtorCheckB.csproj 编译，不进入 edge\CtorCheckEdge.dll，所以分类检查（I、V、G、C 组）不受影响。
 // NS 组（D12）：基类只有 get 属性，没有 set 方法。用来区分保护版的 JSON 丢失是不是只和 set 方法有关。
 // V-2 组（D11）：set 方法的崩溃范围，见 Program.cs 的 S-* 行。
@@ -87,7 +87,7 @@ namespace CtorCheck.Probe
         public static object MakeSIDer() { return new SIDer { Name = "ann" }; }
     }
 
-    // V-3（修订 4，spec 15.12）：set 方法的崩溃范围，第二轮。调用方在 Program.cs 的 V-3 探针行（只记录，不判定）。
+    // V-3（spec 15.12）：set 方法的崩溃范围，第二轮。调用方在 Program.cs 的 V-3 探针行（只记录，不判定）。
     // 顶层公开类：被另一个类设置（TopPublicSetByOtherClass）、被 Main 设置（TopPublicSetByMain）、被自己设置（TopPublicSetSelfByMain、TopPublicMakeSelfStatic）
     public class V3TopPub
     {
@@ -145,9 +145,9 @@ namespace CtorCheck.Probe
         public static object CallNested() { return new V3MethNested().Greet(); }
     }
 
-    // 嵌套类访问（修订 5，spec 15.16）：外层公开类直接读取或调用非公开嵌套类的成员（不经反射）。只记录（INFO）。
+    // 嵌套类访问（spec 15.16）：外层公开类直接读取或调用非公开嵌套类的成员（不经反射）。只记录（INFO）。
     // 非基类：没有其它类型从这些嵌套类派生，所以它们不在"基类"的情形里。
-    public class OuterW2
+    public class OuterNestedAccess
     {
         // 内部嵌套类：get 访问器和普通方法
         internal class IntGet
@@ -203,9 +203,9 @@ namespace CtorCheck.Probe
         public static object MakeIntNestedField() { return new IntNestedFieldDto(); }
     }
 
-    // 基类访问（修订 6，spec 15.17）：嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用（不经反射）。只记录（INFO），不判定。
+    // 基类访问（spec 15.17）：嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用（不经反射）。只记录（INFO），不判定。
     // 每种访问级别一组：基类（只读公开属性 Name 与普通方法 Greet()）加派生类（没有自己的成员）。
-    public class OuterW3
+    public class OuterBaseAccess
     {
         internal class IntBase { public string Name { get { return "ann"; } } public string Greet() { return "hi"; } }
         internal class IntDer : IntBase { }
@@ -222,7 +222,7 @@ namespace CtorCheck.Probe
         public static object CallPIBaseGreet() { return new PIDer().Greet(); }
     }
 
-    // G-2（修订 5，spec 15.16）：公开类、公开字段（IncludeFields = true）。KeepPublicApi 应保留字段名。
+    // G-2（spec 15.16）：公开类、公开字段（IncludeFields = true）。KeepPublicApi 应保留字段名。
     public class PubFieldDto
     {
         public int F = 2;

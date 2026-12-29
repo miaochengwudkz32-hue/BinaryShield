@@ -2,14 +2,14 @@
 // 每个用例输出一行：
 //   CASE|<编号>|OK|<JSON>          通过：JSON 的属性个数与期望相同，且序列化→反序列化→再序列化的结果不变
 //   CASE|<编号>|FAIL|<原因>        原因是异常类型名、PropCount（属性个数不对，即数据丢失）、RoundTripDiffers，
-//                                  或 InnerPropCount（I-1 检查内层对象的属性个数），或 create:<异常类型名>（创建对象时抛出异常，修订 4）
+//                                  或 InnerPropCount（I-1 检查内层对象的属性个数），或 create:<异常类型名>（创建对象时抛出异常）
 //   CASE|<编号>|INFO|<JSON>        只记录，不判定（G-1：IncludeFields = true 的输出）
-//   CASE|<编号>|INFO|OK|<JSON>     只记录，不判定（V-2：set 方法的崩溃范围，修订 4）；失败时为 INFO|FAIL|<原因>
+//   CASE|<编号>|INFO|OK|<JSON>     只记录，不判定（V-2：set 方法的崩溃范围）；失败时为 INFO|FAIL|<原因>
 // 属性个数的期望写在每个 Run 调用的第三个参数里。它能发现"JSON 变成 {}"这种静默丢失数据的情况；
 // 只数个数、不比名字，所以 Obfuscar 改了属性名时不会误判。
 // I-1 只做序列化（STJ 不能反序列化接口），检查根对象的 Item 属性里的属性个数。
-// 修订 4（D12）：创建对象的表达式都放在 Func 里，由 TryMake 在 try 中调用。创建时的异常记为 FAIL|create:<异常类型名>，之后的用例照常运行。
-// 修订 4（D11、D12）：NS 组（只读基类）、V-2 组（set 方法）和 V-3 组（第二轮）的类型在 b\Probes.cs，说明见 spec 第 15.11、15.12 节。
+// D12：创建对象的表达式都放在 Func 里，由 TryMake 在 try 中调用。创建时的异常记为 FAIL|create:<异常类型名>，之后的用例照常运行。
+// D11、D12：NS 组（只读基类）、V-2 组（set 方法）和 V-3 组（第二轮）的类型在 b\Probes.cs，说明见 spec 第 15.11、15.12 节。
 // 编号的含义和期望见 tests\benchmarks\test_ctor_param_check.ps1 的 B 组表。
 // 本程序只读写自己的内存数据，不访问网络，不显示界面。
 using System;
@@ -24,7 +24,7 @@ namespace CtorCheck.Harness
     {
         private static int Main()
         {
-            // 高（期望：普通版 OK，保护版 FAIL）。H-MidRisk 原是"中"，修订 1 并入高。
+            // 高（期望：普通版 OK，保护版 FAIL）。H-MidRisk 原是"中"，并入高。
             Run("H-OnlyParam", () => new OnlyParam("ann", 3), 2);
             Run("H-AnonProps", () => AnonHolder.WithProps(), 2);
             Run("H-IntRec", () => new IntRec("ann"), 1);
@@ -50,7 +50,7 @@ namespace CtorCheck.Harness
             Run("L-SealedPubRec", () => new SealedPubRec("ann"), 1);
             Run("L-AnnotatedInternal", () => new AnnotatedInternal("ann"), 1);
 
-            // 修订 3（spec 第 15 节）：接口、protected internal、继承、字段（只记录）。
+            // spec 第 15 节：接口、protected internal、继承、字段（只记录）。
             RunSerializeOnly("I-1-HolderIface", () => new Holder<IFoo> { Item = new FooPub("x") }, 1);
             Run("V-1a-ProtIntNested", () => OuterV.MakePI(), 1);
             Run("V-1b-PubLowPI", () => new PubLowPI { X = 5 }, 1);
@@ -62,7 +62,7 @@ namespace CtorCheck.Harness
             Run("C-1e-DerivedAv", () => OuterAv.MakeDerivedAv(), 1);
             RunInfo("G-1-OnlyFieldsDto", new OnlyFieldsDto());
 
-            // 修订 4（D12）：NS 组。基类只有 get 属性，没有 set 方法（NBasePI 是 protected internal，NBaseI 是 internal）。
+            // D12：NS 组。基类只有 get 属性，没有 set 方法（NBasePI 是 protected internal，NBaseI 是 internal）。
             // 只做序列化：这些类型没有公开的无参构造函数，STJ 不能反序列化。检查根对象的属性个数（期望 1）。
             RunSerializeRoot("NS-1-DerP", () => OuterN.MakeNS1(), 1);
             RunSerializeRoot("NS-2-DerI", () => OuterN.MakeNS2(), 1);
@@ -70,7 +70,7 @@ namespace CtorCheck.Harness
             RunSerializeRoot("NS-4-BasePI", () => OuterN.MakeNS4(), 1);
             RunSerializeRoot("NS-5-BaseI", () => OuterN.MakeNS5(), 1);
 
-            // 修订 4（D11）：V-2 组，set 方法的崩溃范围。S-*-1/2 的 set 写在外层类 OuterS 的工厂方法里；
+            // D11：V-2 组，set 方法的崩溃范围。S-*-1/2 的 set 写在外层类 OuterS 的工厂方法里；
             // S-*-3/4 的 set 写在本程序里（Main）。只记录（INFO）。
             // protected 嵌套类（SP、SPDer）在 Main 里访问不到，所以只有外层类的版本（S-P-1/2）。
             RunInfoF("S-PI-1", () => OuterS.MakeSPI());
@@ -84,7 +84,7 @@ namespace CtorCheck.Harness
             RunInfoF("S-I-3", () => new OuterS.SI { Name = "ann" });
             RunInfoF("S-I-4", () => new OuterS.SIDer { Name = "ann" });
 
-            // 修订 4（第二轮，spec 15.12）：V-3 组。只记录（INFO），不判定。
+            // 第二轮，spec 15.12：V-3 组。只记录（INFO），不判定。
             // T = 顶层类，N = 嵌套类，G = get 访问器，M = 普通方法。被调用的类型在 b\Probes.cs。
             RunInfoF("TopPublicSetByOtherClass", () => V3Caller.SetFromOtherClass());
             RunInfoF("TopPublicSetByMain", () => new V3TopPub { Name = "ann" });
@@ -97,29 +97,29 @@ namespace CtorCheck.Harness
             RunInfoF("NestedPublicGetByOuter", () => V3GetOuter.ReadNested());
             RunInfoF("NestedPublicMethodByOuter", () => V3MethOuter.CallNested());
 
-            // 修订 5（spec 15.16）：嵌套类访问组（外层公开类直接读取或调用非公开嵌套类的成员，不经反射）、G-2 和 G-3（字段，IncludeFields = true）。
-            // 只记录（INFO），不判定。嵌套类访问组的类型在 b\Probes.cs 的 OuterW2；G-2 是 PubFieldDto。
-            RunInfoF("NestedInternalGet", () => OuterW2.ReadIntGet());
-            RunInfoF("NestedInternalMethod", () => OuterW2.CallIntGet());
-            RunInfoF("NestedProtectedGet", () => OuterW2.ReadProtGet());
-            RunInfoF("NestedProtectedMethod", () => OuterW2.CallProtGet());
-            RunInfoF("NestedInternalSet", () => OuterW2.SetIntSet());
-            RunInfoF("NestedProtectedSet", () => OuterW2.SetProtSet());
-            RunInfoF("NestedInternalGetOnlyDto", () => OuterW2.MakeIntGetOnly());
+            // spec 15.16：嵌套类访问组（外层公开类直接读取或调用非公开嵌套类的成员，不经反射）、G-2 和 G-3（字段，IncludeFields = true）。
+            // 只记录（INFO），不判定。嵌套类访问组的类型在 b\Probes.cs 的 OuterNestedAccess；G-2 是 PubFieldDto。
+            RunInfoF("NestedInternalGet", () => OuterNestedAccess.ReadIntGet());
+            RunInfoF("NestedInternalMethod", () => OuterNestedAccess.CallIntGet());
+            RunInfoF("NestedProtectedGet", () => OuterNestedAccess.ReadProtGet());
+            RunInfoF("NestedProtectedMethod", () => OuterNestedAccess.CallProtGet());
+            RunInfoF("NestedInternalSet", () => OuterNestedAccess.SetIntSet());
+            RunInfoF("NestedProtectedSet", () => OuterNestedAccess.SetProtSet());
+            RunInfoF("NestedInternalGetOnlyDto", () => OuterNestedAccess.MakeIntGetOnly());
             RunInfo("G-2-PubField", new PubFieldDto());
-            RunInfo("G-3-IntNestedField", OuterW2.MakeIntNestedField());
+            RunInfo("G-3-IntNestedField", OuterNestedAccess.MakeIntNestedField());
 
-            // 修订 6（spec 15.17）：基类访问组（嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用）。只记录（INFO），不判定。基类访问组的类型在 b\Probes.cs 的 OuterW3。
-            RunInfoF("BaseGetInternal", () => OuterW3.ReadIntBaseGet());
-            RunInfoF("BaseMethodInternal", () => OuterW3.CallIntBaseGreet());
-            RunInfoF("BaseGetProtected", () => OuterW3.ReadProtBaseGet());
-            RunInfoF("BaseMethodProtected", () => OuterW3.CallProtBaseGreet());
-            RunInfoF("BaseGetProtInternal", () => OuterW3.ReadPIBaseGet());
-            RunInfoF("BaseMethodProtInternal", () => OuterW3.CallPIBaseGreet());
+            // spec 15.17：基类访问组（嵌套基类的 get 访问器和普通方法，由外层公开类通过派生类调用）。只记录（INFO），不判定。基类访问组的类型在 b\Probes.cs 的 OuterBaseAccess。
+            RunInfoF("BaseGetInternal", () => OuterBaseAccess.ReadIntBaseGet());
+            RunInfoF("BaseMethodInternal", () => OuterBaseAccess.CallIntBaseGreet());
+            RunInfoF("BaseGetProtected", () => OuterBaseAccess.ReadProtBaseGet());
+            RunInfoF("BaseMethodProtected", () => OuterBaseAccess.CallProtBaseGreet());
+            RunInfoF("BaseGetProtInternal", () => OuterBaseAccess.ReadPIBaseGet());
+            RunInfoF("BaseMethodProtInternal", () => OuterBaseAccess.CallPIBaseGreet());
             return 0;
         }
 
-        // 创建对象（修订 4，D12）。异常记为 "CASE|<编号>|<failPrefix>create:<异常类型名>"，返回 false；之后的用例照常运行。
+        // 创建对象（D12）。异常记为 "CASE|<编号>|<failPrefix>create:<异常类型名>"，返回 false；之后的用例照常运行。
         private static bool TryMake(string id, string failPrefix, Func<object> make, out object value)
         {
             try
@@ -204,7 +204,7 @@ namespace CtorCheck.Harness
             }
         }
 
-        // 修订 4（D12）：只做序列化，检查根对象的属性个数（NS 组）。这些类型没有公开的无参构造函数，所以不做往返。
+        // D12：只做序列化，检查根对象的属性个数（NS 组）。这些类型没有公开的无参构造函数，所以不做往返。
         private static void RunSerializeRoot(string id, Func<object> make, int expectedProps)
         {
             object value;
@@ -251,7 +251,7 @@ namespace CtorCheck.Harness
             }
         }
 
-        // 只记录，不判定（V-2，修订 4，D11）：默认选项序列化的 JSON。创建对象失败记为 INFO|FAIL|create:<异常类型名>。
+        // 只记录，不判定（V-2，D11）：默认选项序列化的 JSON。创建对象失败记为 INFO|FAIL|create:<异常类型名>。
         private static void RunInfoF(string id, Func<object> make)
         {
             object value;
