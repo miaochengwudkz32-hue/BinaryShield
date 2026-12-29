@@ -4,9 +4,10 @@
 # 四部分：
 #   SETUP  发布探针程序、编译假程序集和 IL 读取程序。
 #   R      运行时复核（不依赖工具）：探针在普通版和保护版（bs.exe 目录模式，Obfuscar 3.0.0-beta.22）中各运行一次。
-#          14 个判定用例与预测一致；18 个 INFO 用例只记录（其中 9 个对照 B4c、B4d、B4e 是第一次运行后加入的）。预测来自 ctor_param_check 的探针（spec 15.15–15.17）。
+#          14 个判定用例与预测一致；48 个 INFO 用例只记录（其中 9 个对照 B4c、B4d、B4e 是第一次运行后加入的；30 个是 D11，2026-12-29 加入）。预测来自 ctor_param_check 的探针（spec 15.15–15.17）。
+#          R6–R8 是 D11 的检查（spec 第 12 节 D11）。它们的值是 2026-12-29 第一次运行后写定的观察值，不是事先的预测。
 #   IL     B10（不依赖工具）：dnlib 读取普通版 DLL，12 个调用点（B1、B2）真正声明的类型必须是嵌套基类。
-#   T      工具检查 B1–B9、B11–B13。工具未编译时每项记为 FAIL（STEP 2 要求每个检查项都给出 PASS 或 FAIL）。
+#   T      工具检查 B1–B9、B11–B15。B14、B15 是 D11 的检查（spec 第 12 节 D11）。工具未编译时每项记为 FAIL（STEP 2 要求每个检查项都给出 PASS 或 FAIL）。
 # 退出码：0 没有 FAIL 和 NOT RUN；1 有 FAIL；3 只有 NOT RUN。
 
 $ErrorActionPreference = 'Stop'
@@ -117,10 +118,10 @@ function Show-Case($map, [string]$id) {
     return ($map[$id].Status + '|' + $map[$id].Detail)
 }
 
-# 普通版的预期返回值：get 为 ann，普通方法为 hi，set 为 ok
+# 普通版的预期返回值：get 为 ann，普通方法为 hi，set 为 ok。编号中的 get、method 可以在中间（B1-get-int）或末尾（D11-der-int-get）。
 function Expected-Value([string]$id) {
-    if ($id -like '*-get-*') { return 'ann' }
-    if ($id -like '*-method-*') { return 'hi' }
+    if ($id -match '-get(-|$)') { return 'ann' }
+    if ($id -match '-method(-|$)') { return 'hi' }
     return 'ok'
 }
 
@@ -156,14 +157,25 @@ $judged = @(
     'B2-set-int-direct', 'B2-set-int-der', 'B2-set-prot-direct', 'B2-set-prot-der', 'B2-set-pi-direct', 'B2-set-pi-der',
     'B4-main-set-int-der', 'B4-main-set-pi-der'
 )
-# INFO 用例（18 个，其中 9 个对照 B4c、B4d、B4e 是第一次运行后加入的）：只记录
+# INFO 用例（B 组 18 个，其中 9 个对照 B4c、B4d、B4e 是第一次运行后加入的；D11 组 30 个，见下）：只记录
 $infoIds = @(
     'B3-base-call',
     'B4-main-get-int-der', 'B4-main-method-int-der', 'B4-main-get-pi-der', 'B4-main-method-pi-der',
     'B5-top-get', 'B5-top-method',
     'B6-pubnested-get', 'B6-pubnested-method', 'B4c-prog-get-int-der', 'B4c-prog-set-int-der', 'B4c-prog-set-pi-der', 'B4d-internal-type-get-int-der', 'B4d-internal-type-set-int-der', 'B4d-internal-type-set-pi-der', 'B4e-lambda-get-int-der', 'B4e-lambda-set-int-der', 'B4e-lambda-set-pi-der'
 )
-$allIds = @($judged + $infoIds)
+# D11（2026-12-29 加入，只记录；spec 第 12 节 D11）：派生类内的调用、嵌套派生类、基类方法体内的自调用（经派生类进入，或由外层类直接进入），以及外层类直接调用内部基类（对照）
+$d11Der = @(
+    'D11-der-int-method', 'D11-der-int-get', 'D11-der-int-set', 'D11-der-prot-method', 'D11-der-prot-get', 'D11-der-prot-set', 'D11-der-pi-method', 'D11-der-pi-get', 'D11-der-pi-set',
+    'D11-nest-int-method', 'D11-nest-int-get', 'D11-nest-int-set', 'D11-nest-prot-method', 'D11-nest-prot-get', 'D11-nest-prot-set', 'D11-nest-pi-method', 'D11-nest-pi-get', 'D11-nest-pi-set'
+)
+$d11SelfOk = @(
+    'D11-selfvia-int-method', 'D11-selfvia-int-get', 'D11-selfvia-int-set',
+    'D11-self-prot-method', 'D11-self-prot-get', 'D11-self-prot-set', 'D11-self-pi-method', 'D11-self-pi-get', 'D11-self-pi-set'
+)
+$d11OuterInt = @('D11-self-int-method', 'D11-self-int-get', 'D11-self-int-set')
+$d11Ids = @($d11Der + $d11SelfOk + $d11OuterInt)
+$allIds = @($judged + $infoIds + $d11Ids)
 $predProt = @{
     'B1-get-int' = 'FAIL'; 'B1-method-int' = 'FAIL'; 'B1-get-prot' = 'FAIL'; 'B1-method-prot' = 'OK'; 'B1-get-pi' = 'FAIL'; 'B1-method-pi' = 'OK';
     'B2-set-int-direct' = 'FAIL'; 'B2-set-int-der' = 'FAIL'; 'B2-set-prot-direct' = 'FAIL'; 'B2-set-prot-der' = 'FAIL'; 'B2-set-pi-direct' = 'FAIL'; 'B2-set-pi-der' = 'FAIL';
@@ -185,7 +197,7 @@ $ilWant = @(
     @{ Caller = 'BmcProbe.OuterBaseSet::SetPIDirect'; Member = 'set_Name'; Declared = 'BmcProbe.OuterBaseSet/PISetBase' },
     @{ Caller = 'BmcProbe.OuterBaseSet::SetPIViaDer'; Member = 'set_Name'; Declared = 'BmcProbe.OuterBaseSet/PISetBase' }
 )
-# T 组的检查项名称（按 spec 第 11 节 B1–B9）
+# T 组的检查项名称（按 spec 第 11 节 B1–B9、B11–B15）
 $tNames = @(
     'B1 OuterBaseAccess（B1 输入）：6 行，等级与第 11 节一致',
     'B2 OuterBaseSet（B2 输入）：6 行，都是高（直接与经派生类各一）',
@@ -201,7 +213,9 @@ $tNames = @(
     'B9d --out 的上级文件夹不存在（退出码 73）',
     'B11 对照组的调用方（D8）：Program（公开，3 行）、InternalSide（内部，3 行）、Program 的 lambda 类（私有，3 行），等级都是高，可见性标注正确',
     'B12 文件夹模式（D8）：退出码 0，行数与文件模式相同',
-    'B13 外部基类的重载（D10）：OuterOverload 中 CallNoArg、CallInt 各 1 行，都是信息；CallStr（派生类自己的重载）不列出'
+    'B13 外部基类的重载（D10）：OuterOverload 中 CallNoArg、CallInt 各 1 行，都是信息；CallStr（派生类自己的重载）不列出',
+    'B14 派生类内的调用与基类自己的方法体（D11）：不列出（派生类 IDer、PDer、PIDer，嵌套派生类 INest、PNest、PINest，以及基类 IBase、PBase、PIBase 自己的方法）',
+    'B15 外层类 OuterSelf 直接调用嵌套基类的 9 个成员（D11 对照）：都列出，中 3（内部基类）、低 6（受保护与 protected internal）'
 )
 
 # ---- 准备 ----
@@ -239,7 +253,7 @@ if ($pubOk) {
     $plainMap = Get-Cases $plainRun.Out
 }
 $plainMissing = @($allIds | Where-Object { -not $plainMap.ContainsKey($_) })
-Check 'R' 'R1 普通版运行：退出码 0，32 个登记用例都有输出' (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMissing.Count -eq 0)) ((Get-RunNote $plainRun) + '；缺少 ' + $plainMissing.Count + ' 个')
+Check 'R' 'R1 普通版运行：退出码 0，62 个登记用例都有输出' (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMissing.Count -eq 0)) ((Get-RunNote $plainRun) + '；缺少 ' + $plainMissing.Count + ' 个')
 
 $badPlain = @()
 foreach ($id in $judged) {
@@ -266,7 +280,7 @@ if ($null -ne $protDll) {
     $protMap = Get-Cases $protRun.Out
 }
 $protMissing = @($allIds | Where-Object { -not $protMap.ContainsKey($_) })
-Check 'R' 'R4 保护版运行：退出码 0，32 个登记用例都有输出' (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMissing.Count -eq 0)) ((Get-RunNote $protRun) + '；缺少 ' + $protMissing.Count + ' 个')
+Check 'R' 'R4 保护版运行：退出码 0，62 个登记用例都有输出' (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMissing.Count -eq 0)) ((Get-RunNote $protRun) + '；缺少 ' + $protMissing.Count + ' 个')
 
 $badProt = @()
 foreach ($id in $judged) {
@@ -277,7 +291,29 @@ foreach ($id in $judged) {
 }
 Check 'R' 'R5 保护版：14 个判定用例与预测一致（经派生类的 get、set 和内部基类的普通方法抛 MissingMethodException；受保护与 protected internal 的普通方法不抛；B4-main-set-* 为 D8 后的观察值，见 spec 11.3）' ($badProt.Count -eq 0) $(if ($badProt.Count -eq 0) { '全部一致' } else { '不符：' + ($badProt -join '; ') })
 
-foreach ($id in $infoIds) {
+# R6–R8（D11）：观察值（2026-12-29 第一次运行后写定，spec 第 12 节 D11）。R6 派生类内调用与嵌套派生类，R7 基类方法体内的自调用，R8 外层类直接调用内部基类（对照）。
+$badDer = @()
+foreach ($id in $d11Der) {
+    if (-not ($plainMap.ContainsKey($id) -and ($plainMap[$id].Status -eq 'INFO') -and ($plainMap[$id].Detail -ceq (Expected-Value $id)))) { $badDer += ('普通版 ' + $id + ' ' + (Show-Case $plainMap $id)) }
+    if (-not ($protMap.ContainsKey($id) -and ($protMap[$id].Status -eq 'INFO') -and ($protMap[$id].Detail -ceq (Expected-Value $id)))) { $badDer += ('保护版 ' + $id + ' ' + (Show-Case $protMap $id)) }
+}
+Check 'R' 'R6 D11：派生类内调用继承成员，以及嵌套派生类（18 个用例），普通版与保护版都正常返回（观察值）' ($badDer.Count -eq 0) $(if ($badDer.Count -eq 0) { '全部一致' } else { '不符：' + ($badDer -join '; ') })
+
+$badSelf = @()
+foreach ($id in $d11SelfOk) {
+    if (-not ($plainMap.ContainsKey($id) -and ($plainMap[$id].Status -eq 'INFO') -and ($plainMap[$id].Detail -ceq (Expected-Value $id)))) { $badSelf += ('普通版 ' + $id + ' ' + (Show-Case $plainMap $id)) }
+    if (-not ($protMap.ContainsKey($id) -and ($protMap[$id].Status -eq 'INFO') -and ($protMap[$id].Detail -ceq (Expected-Value $id)))) { $badSelf += ('保护版 ' + $id + ' ' + (Show-Case $protMap $id)) }
+}
+Check 'R' 'R7 D11：基类方法体内的自调用正常（9 个用例：经派生类 IDer 进入的内部基类 3 个，以及受保护与 protected internal 基类 6 个），两版都正常返回（观察值）' ($badSelf.Count -eq 0) $(if ($badSelf.Count -eq 0) { '全部一致' } else { '不符：' + ($badSelf -join '; ') })
+
+$badOuter = @()
+foreach ($id in $d11OuterInt) {
+    if (-not ($plainMap.ContainsKey($id) -and ($plainMap[$id].Status -eq 'INFO') -and ($plainMap[$id].Detail -ceq (Expected-Value $id)))) { $badOuter += ('普通版 ' + $id + ' ' + (Show-Case $plainMap $id)) }
+    if (-not ($protMap.ContainsKey($id) -and ($protMap[$id].Status -eq 'INFO') -and ($protMap[$id].Detail -ceq 'exc:MissingMethodException'))) { $badOuter += ('保护版 ' + $id + ' ' + (Show-Case $protMap $id)) }
+}
+Check 'R' 'R8 D11：外层类 OuterSelf 直接调用内部基类的方法、读取和写入（3 个用例）：普通版正常，保护版抛 MissingMethodException（与 B1、B2 相同，见 spec 第 12 节 D11）（观察值）' ($badOuter.Count -eq 0) $(if ($badOuter.Count -eq 0) { '全部一致' } else { '不符：' + ($badOuter -join '; ') })
+
+foreach ($id in @($infoIds + $d11Ids)) {
     Info 'R' ('INFO 用例 ' + $id) ('普通版 ' + (Show-Case $plainMap $id) + '；保护版 ' + (Show-Case $protMap $id))
 }
 
@@ -347,6 +383,16 @@ if (-not $toolReady) {
     $b13Got = @($rowsB | Where-Object { $_.Caller -ceq 'BmcProbe.Cross.OuterOverload' } | ForEach-Object { $_.Method + '=' + $_.Level } | Sort-Object)
     $b13Want = @('CallNoArg=信息', 'CallInt=信息') | Sort-Object
     Check 'T' $tNames[14] ((($b13Got) -join ';') -ceq (($b13Want) -join ';')) ('实际：' + ($b13Got -join '; '))
+
+    # B14（D11）：派生类内的调用（继承成员、嵌套派生类）与基类自己的方法体内的调用都不列出（第 5 节：调用方是 N 本身或其派生类时不列出）
+    $d11Callers = @('BmcProbe.OuterSelf/IDer', 'BmcProbe.OuterSelf/PDer', 'BmcProbe.OuterSelf/PIDer', 'BmcProbe.OuterSelf/IBase', 'BmcProbe.OuterSelf/PBase', 'BmcProbe.OuterSelf/PIBase', 'BmcProbe.OuterNested/IBase/INest', 'BmcProbe.OuterNested/PBase/PNest', 'BmcProbe.OuterNested/PIBase/PINest')
+    $b14Got = @($rowsA | Where-Object { $d11Callers -ccontains $_.Caller })
+    Check 'T' $tNames[15] ($b14Got.Count -eq 0) ('列出 ' + $b14Got.Count + ' 行')
+
+    # B15（D11）：外层类 OuterSelf 直接调用嵌套基类的 9 个成员（OuterSelf 不是派生类）都列出；等级与 B14 对照
+    $b15Got = @($rowsA | Where-Object { $_.Caller -ceq 'BmcProbe.OuterSelf' } | ForEach-Object { $_.Method + '=' + $_.Level } | Sort-Object)
+    $b15Want = @('IBaseSelfGet=中', 'IBaseSelfMethod=中', 'IBaseSelfSet=中', 'PBaseSelfGet=低', 'PBaseSelfMethod=低', 'PBaseSelfSet=低', 'PIBaseSelfGet=低', 'PIBaseSelfMethod=低', 'PIBaseSelfSet=低') | Sort-Object
+    Check 'T' $tNames[16] ((($b15Got) -join ';') -ceq (($b15Want) -join ';')) ('实际：' + ($b15Got -join '; '))
 
     $rNoArg = Invoke-Tool @()
     $rBogus = Invoke-Tool @($plainDll, '--bogus')

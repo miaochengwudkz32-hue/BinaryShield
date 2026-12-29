@@ -5,7 +5,7 @@ namespace BmcProbe
     // 运行时复核（基准 R 组）。每个用例输出一行 CASE|<编号>|<状态>|<内容>，格式与 ctor_param_check 基准相同。
     // OK：正常返回，内容是返回值（get 为 ann，普通方法为 hi，set 为 ok）。
     // FAIL：抛出异常，内容是 exc:<异常类型名>。
-    // INFO：只记录，不判定（B3、B4 的 get 与普通方法、B5、B6，以及 B4c 对照）。
+    // INFO：只记录，不判定（B3、B4 的 get 与普通方法、B5、B6、B4c 对照、B4d 与 B4e 对照，以及 D11）。
     public static class Program
     {
         public static int Main(string[] args)
@@ -53,6 +53,38 @@ namespace BmcProbe
             Run("B4e-lambda-get-int-der", () => new OuterBaseAccess.IntDer().Name, true);
             Run("B4e-lambda-set-int-der", () => Done(new OuterBaseSet.ISetDer { Name = "ann" }), true);
             Run("B4e-lambda-set-pi-der", () => Done(new OuterBaseSet.PISetDer { Name = "ann" }), true);
+            // D11（2026-12-29 加入，只记录）：派生类内的调用、嵌套派生类，以及基类自己的方法（调用方是 N 本身）。
+            Run("D11-der-int-method", () => OuterSelf.IDerMethod(), true);
+            Run("D11-der-int-get", () => OuterSelf.IDerGet(), true);
+            Run("D11-der-int-set", () => OuterSelf.IDerSet(), true);
+            Run("D11-der-prot-method", () => OuterSelf.PDerMethod(), true);
+            Run("D11-der-prot-get", () => OuterSelf.PDerGet(), true);
+            Run("D11-der-prot-set", () => OuterSelf.PDerSet(), true);
+            Run("D11-der-pi-method", () => OuterSelf.PIDerMethod(), true);
+            Run("D11-der-pi-get", () => OuterSelf.PIDerGet(), true);
+            Run("D11-der-pi-set", () => OuterSelf.PIDerSet(), true);
+            Run("D11-nest-int-method", () => OuterNested.INestMethod(), true);
+            Run("D11-nest-int-get", () => OuterNested.INestGet(), true);
+            Run("D11-nest-int-set", () => OuterNested.INestSet(), true);
+            Run("D11-nest-prot-method", () => OuterNested.PNestMethod(), true);
+            Run("D11-nest-prot-get", () => OuterNested.PNestGet(), true);
+            Run("D11-nest-prot-set", () => OuterNested.PNestSet(), true);
+            Run("D11-nest-pi-method", () => OuterNested.PINestMethod(), true);
+            Run("D11-nest-pi-get", () => OuterNested.PINestGet(), true);
+            Run("D11-nest-pi-set", () => OuterNested.PINestSet(), true);
+            Run("D11-self-int-method", () => OuterSelf.IBaseSelfMethod(), true);
+            Run("D11-self-int-get", () => OuterSelf.IBaseSelfGet(), true);
+            Run("D11-self-int-set", () => OuterSelf.IBaseSelfSet(), true);
+            Run("D11-self-prot-method", () => OuterSelf.PBaseSelfMethod(), true);
+            Run("D11-self-prot-get", () => OuterSelf.PBaseSelfGet(), true);
+            Run("D11-self-prot-set", () => OuterSelf.PBaseSelfSet(), true);
+            Run("D11-self-pi-method", () => OuterSelf.PIBaseSelfMethod(), true);
+            Run("D11-self-pi-get", () => OuterSelf.PIBaseSelfGet(), true);
+            Run("D11-self-pi-set", () => OuterSelf.PIBaseSelfSet(), true);
+            // D11（派生类入口）：从内部派生类 IDer 的方法进入，基类方法体内的自调用是要测的调用。
+            Run("D11-selfvia-int-method", () => OuterSelf.IDerCallSelfMethod(), true);
+            Run("D11-selfvia-int-get", () => OuterSelf.IDerCallSelfGet(), true);
+            Run("D11-selfvia-int-set", () => OuterSelf.IDerCallSelfSet(), true);
             return 0;
         }
 

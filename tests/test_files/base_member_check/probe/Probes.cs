@@ -90,4 +90,126 @@ namespace BmcProbe
         public static object ReadPubGet() { return new PubDer().Name; }
         public static object CallPubGreet() { return new PubDer().Greet(); }
     }
+    // D11（2026-12-29 加入，只记录）：派生类内的调用。调用方是派生类，直接引用继承成员，不写 base.。
+    // 三组基类分别是内部、受保护、受保护的内部。每组的派生类有 Method（普通方法）、Get（读 Name）、Set（写 Name）。
+    // Self 方法在基类自己的方法体里调用同样的成员（调用方是 N 本身）。
+    public class OuterSelf
+    {
+        internal class IBase
+        {
+            public string Name { get { return "ann"; } set { } }
+            public string Greet() { return "hi"; }
+            public object SelfMethod() { return Greet(); }
+            public object SelfGet() { return Name; }
+            public object SelfSet() { Name = "ann"; return "ok"; }
+        }
+        internal class IDer : IBase
+        {
+            public object Method() { return Greet(); }
+            public object Get() { return Name; }
+            public object Set() { Name = "ann"; return "ok"; }
+            // D11：派生类的方法调用继承的自调用方法；基类方法体内的 Greet、Name 才是要测的调用（经派生类进入，避开外层直接调用内部基类）。
+            public object CallSelfMethod() { return SelfMethod(); }
+            public object CallSelfGet() { return SelfGet(); }
+            public object CallSelfSet() { return SelfSet(); }
+        }
+        protected class PBase
+        {
+            public string Name { get { return "ann"; } set { } }
+            public string Greet() { return "hi"; }
+            public object SelfMethod() { return Greet(); }
+            public object SelfGet() { return Name; }
+            public object SelfSet() { Name = "ann"; return "ok"; }
+        }
+        protected class PDer : PBase
+        {
+            public object Method() { return Greet(); }
+            public object Get() { return Name; }
+            public object Set() { Name = "ann"; return "ok"; }
+        }
+        protected internal class PIBase
+        {
+            public string Name { get { return "ann"; } set { } }
+            public string Greet() { return "hi"; }
+            public object SelfMethod() { return Greet(); }
+            public object SelfGet() { return Name; }
+            public object SelfSet() { Name = "ann"; return "ok"; }
+        }
+        protected internal class PIDer : PIBase
+        {
+            public object Method() { return Greet(); }
+            public object Get() { return Name; }
+            public object Set() { Name = "ann"; return "ok"; }
+        }
+
+        public static object IDerMethod() { return new IDer().Method(); }
+        public static object IDerGet() { return new IDer().Get(); }
+        public static object IDerSet() { return new IDer().Set(); }
+        public static object IDerCallSelfMethod() { return new IDer().CallSelfMethod(); }
+        public static object IDerCallSelfGet() { return new IDer().CallSelfGet(); }
+        public static object IDerCallSelfSet() { return new IDer().CallSelfSet(); }
+        public static object PDerMethod() { return new PDer().Method(); }
+        public static object PDerGet() { return new PDer().Get(); }
+        public static object PDerSet() { return new PDer().Set(); }
+        public static object PIDerMethod() { return new PIDer().Method(); }
+        public static object PIDerGet() { return new PIDer().Get(); }
+        public static object PIDerSet() { return new PIDer().Set(); }
+        public static object IBaseSelfMethod() { return new IBase().SelfMethod(); }
+        public static object IBaseSelfGet() { return new IBase().SelfGet(); }
+        public static object IBaseSelfSet() { return new IBase().SelfSet(); }
+        public static object PBaseSelfMethod() { return new PBase().SelfMethod(); }
+        public static object PBaseSelfGet() { return new PBase().SelfGet(); }
+        public static object PBaseSelfSet() { return new PBase().SelfSet(); }
+        public static object PIBaseSelfMethod() { return new PIBase().SelfMethod(); }
+        public static object PIBaseSelfGet() { return new PIBase().SelfGet(); }
+        public static object PIBaseSelfSet() { return new PIBase().SelfSet(); }
+    }
+
+    // D11（嵌套派生类，2026-12-29 加入，只记录）：派生类嵌套在它的基类之内。三组与 OuterSelf 相同。
+    public class OuterNested
+    {
+        internal class IBase
+        {
+            public string Name { get { return "ann"; } set { } }
+            public string Greet() { return "hi"; }
+            internal class INest : IBase
+            {
+                public object Method() { return Greet(); }
+                public object Get() { return Name; }
+                public object Set() { Name = "ann"; return "ok"; }
+            }
+        }
+        protected class PBase
+        {
+            public string Name { get { return "ann"; } set { } }
+            public string Greet() { return "hi"; }
+            public class PNest : PBase
+            {
+                public object Method() { return Greet(); }
+                public object Get() { return Name; }
+                public object Set() { Name = "ann"; return "ok"; }
+            }
+        }
+        protected internal class PIBase
+        {
+            public string Name { get { return "ann"; } set { } }
+            public string Greet() { return "hi"; }
+            public class PINest : PIBase
+            {
+                public object Method() { return Greet(); }
+                public object Get() { return Name; }
+                public object Set() { Name = "ann"; return "ok"; }
+            }
+        }
+
+        public static object INestMethod() { return new IBase.INest().Method(); }
+        public static object INestGet() { return new IBase.INest().Get(); }
+        public static object INestSet() { return new IBase.INest().Set(); }
+        public static object PNestMethod() { return new PBase.PNest().Method(); }
+        public static object PNestGet() { return new PBase.PNest().Get(); }
+        public static object PNestSet() { return new PBase.PNest().Set(); }
+        public static object PINestMethod() { return new PIBase.PINest().Method(); }
+        public static object PINestGet() { return new PIBase.PINest().Get(); }
+        public static object PINestSet() { return new PIBase.PINest().Set(); }
+    }
 }
