@@ -1,5 +1,6 @@
 ﻿param([switch]$KeepWork)
 # base_member_check 基准（spec 第 11 节）。2026-12-28 按 D8 改写 B4 的等级和 R5 的 B4 预期，并新增 B11、B12（spec 11.2）。工具代码未编译时，T 组每项记为 FAIL。
+# 前提：先运行 src\dotnet\base_member_check\build.ps1 编译工具；R 组和保护版检查还需要 deploy.ps1 生成的 dist\（bs.exe 与 Obfuscar）。
 # 四部分：
 #   SETUP  发布探针程序、编译假程序集和 IL 读取程序。
 #   R      运行时复核（不依赖工具）：探针在普通版和保护版（bs.exe 目录模式，Obfuscar 3.0.0-beta.22）中各运行一次。
@@ -303,7 +304,7 @@ Check 'IL' 'B10 B1、B2 的 12 个调用点：真正声明的类型是嵌套基�
 
 # ---- T：工具检查（B1–B9）----
 if (-not $toolReady) {
-    $noTool = '工具未编译：' + $tool + ' 不存在（STEP 4 未做）'
+    $noTool = '工具未编译：' + $tool + ' 不存在（先运行 src\dotnet\base_member_check\build.ps1）'
     foreach ($name in $tNames) { Check 'T' $name $false $noTool }
     NotRun 'T' 'B9e 内部错误（退出码 70）' '未实现：需要检查期间改动输入文件的竞争条件（与 ctor E14 相同的方法），本基准没有复制'
 } else {
