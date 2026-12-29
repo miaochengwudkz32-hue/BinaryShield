@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- base_member_check 基准的探针程序（net8.0 控制台程序）。基准把它发布为框架依赖版本，再交给 bs.exe protect，
+       同时也是 base_member_check 工具的输入。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>BmcProbe</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Probes.cs" />
+  </ItemGroup>
+</Project>

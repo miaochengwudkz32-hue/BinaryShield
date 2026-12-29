@@ -82,3 +82,7 @@ src/dotnet/ctor_param_check/dnlib.dll
 # --- src/dotnet/platform_scan: build output (csc + dnlib) ---
 src/dotnet/platform_scan/platform_scan.exe
 src/dotnet/platform_scan/dnlib.dll
+
+# --- src/dotnet/base_member_check: build output (csc + dnlib) ---
+src/dotnet/base_member_check/base_member_check.exe
+src/dotnet/base_member_check/dnlib.dll

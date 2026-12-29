@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File deploy.ps1 -ObfuscarNupkg <路径>\obfuscar.globaltool.3.0.0-beta.22.nupkg
 #
 # 输出（默认 <仓库>\dist）:
-#   bs.exe, module_1a.exe, module_1b.exe, module_1c.exe, module_2a.exe, ctor_param_check.exe, platform_scan.exe, dnlib.dll   扁平放置（ctor_param_check.exe 和 platform_scan.exe 是只读检查工具，bs 不调用它们）
+#   bs.exe, module_1a.exe, module_1b.exe, module_1c.exe, module_2a.exe, ctor_param_check.exe, platform_scan.exe, base_member_check.exe, dnlib.dll   扁平放置（ctor_param_check.exe、platform_scan.exe 和 base_member_check.exe 是只读检查工具，bs 不调用它们）
 #   module_4a.exe 与运行文件（module_4a.dll、*.runtimeconfig.json、*.deps.json、BsVm.Runtime.dll、AsmResolver*.dll）  4A 虚拟化（bs protect --vm）用，dotnet build 编译
 #   ConfuserEx-1.6.0\     ConfuserEx2 CLI（先核对 Confuser.CLI.exe / Confuser.Core.dll 的 SHA256）
 #   obfuscar\             Obfuscar 运行文件（仅在给出 -ObfuscarNupkg 时；先核对 nupkg 的 SHA256）
@@ -70,6 +70,7 @@ $exe2a = Build-Tool "module_2a" "module_2a.exe" @()
 $exe2b = Build-Tool "module_2b" "bs.exe" @("/reference:System.Web.Extensions.dll")
 $exeCpc = Build-Tool "ctor_param_check" "ctor_param_check.exe" @("/reference:" + $dnlib)
 $exePs = Build-Tool "platform_scan" "platform_scan.exe" @("/reference:" + $dnlib)
+$exeBmc = Build-Tool "base_member_check" "base_member_check.exe" @("/reference:" + $dnlib)
 
 # 4A 是 .NET 8 程序，用 dotnet build 编译。module_4a.csproj 的输出目录就是它自己的文件夹（与 test_module_4a.ps1 一致）。
 $dir4a = Join-Path $dotnetSrc "module_4a"
@@ -84,7 +85,7 @@ foreach ($n in $files4a) {
 
 # --- 3. 组装扁平目录 ---
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-foreach ($f in @($exe2b, $exe1a, $exe1b, $exe1c, $exe2a, $exeCpc, $exePs, $dnlib)) {
+foreach ($f in @($exe2b, $exe1a, $exe1b, $exe1c, $exe2a, $exeCpc, $exePs, $exeBmc, $dnlib)) {
     Copy-Item -LiteralPath $f -Destination $OutDir -Force
 }
 
@@ -141,6 +142,12 @@ $usagePs = $LASTEXITCODE
 $psReport = Join-Path $env:TEMP ("ps_deploy_smoke_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".txt")
 & $psDist (Join-Path $OutDir "module_2a.exe") --out $psReport | Out-Null
 $checkPs = $LASTEXITCODE
+$bmcDist = Join-Path $OutDir "base_member_check.exe"
+& $bmcDist | Out-Null
+$usageBmc = $LASTEXITCODE
+$bmcReport = Join-Path $env:TEMP ("bmc_deploy_smoke_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".txt")
+& $bmcDist (Join-Path $OutDir "module_2a.exe") --out $bmcReport | Out-Null
+$checkBmc = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 $smokeOk = (Test-Path -LiteralPath $smokeJson)
 if (Test-Path -LiteralPath $smokeJson) { Remove-Item -LiteralPath $smokeJson -Force }
@@ -148,11 +155,14 @@ $cpcOk = (Test-Path -LiteralPath $cpcReport)
 if (Test-Path -LiteralPath $cpcReport) { Remove-Item -LiteralPath $cpcReport -Force }
 $psOk = (Test-Path -LiteralPath $psReport)
 if (Test-Path -LiteralPath $psReport) { Remove-Item -LiteralPath $psReport -Force }
+$bmcOk = (Test-Path -LiteralPath $bmcReport)
+if (Test-Path -LiteralPath $bmcReport) { Remove-Item -LiteralPath $bmcReport -Force }
 Write-Host ("冒烟测试: bs.exe（无参数）退出码 " + $usageCode + "（应为 64）；analyze 退出码 " + $analyzeCode + "（应为 0）")
 Write-Host ("冒烟测试: module_4a.exe（无参数）退出码 " + $usage4a + "（应为 64）")
 Write-Host ("冒烟测试: ctor_param_check.exe（无参数）退出码 " + $usageCpc + "（应为 64）；检查 module_2a.exe 退出码 " + $checkCpc + "（应为 0）")
 Write-Host ("冒烟测试: platform_scan.exe（无参数）退出码 " + $usagePs + "（应为 64）；检查 module_2a.exe 退出码 " + $checkPs + "（应为 0）")
-if ($usageCode -ne 64 -or $analyzeCode -ne 0 -or -not $smokeOk -or $usage4a -ne 64 -or $usageCpc -ne 64 -or $checkCpc -ne 0 -or -not $cpcOk -or $usagePs -ne 64 -or $checkPs -ne 0 -or -not $psOk) { throw "冒烟测试失败。" }
+Write-Host ("冒烟测试: base_member_check.exe（无参数）退出码 " + $usageBmc + "（应为 64）；检查 module_2a.exe 退出码 " + $checkBmc + "（应为 0）")
+if ($usageCode -ne 64 -or $analyzeCode -ne 0 -or -not $smokeOk -or $usage4a -ne 64 -or $usageCpc -ne 64 -or $checkCpc -ne 0 -or -not $cpcOk -or $usagePs -ne 64 -or $checkPs -ne 0 -or -not $psOk -or $usageBmc -ne 64 -or $checkBmc -ne 0 -or -not $bmcOk) { throw "冒烟测试失败。" }
 
 # --- 6. 清单：dist 中每个文件的 SHA256 ---
 $manifestPath = Join-Path $OutDir "deploy-manifest.txt"
@@ -170,6 +180,7 @@ Write-Host "用法示例:"
 Write-Host ("  " + (Join-Path $OutDir "bs.exe") + " protect <程序.dll|exe> --out <输出目录> --bin-dir """ + $OutDir + """ --confuser """ + (Join-Path $OutDir "ConfuserEx-1.6.0\Confuser.CLI.exe") + """")
 Write-Host ("  " + (Join-Path $OutDir "ctor_param_check.exe") + " <DLL 或文件夹> [--out <报告文件>]   （只读检查，不改输入文件）")
 Write-Host ("  " + (Join-Path $OutDir "platform_scan.exe") + " <程序集或文件夹> [--out <报告文件>]   （只读检查，不改输入文件）")
+Write-Host ("  " + (Join-Path $OutDir "base_member_check.exe") + " <DLL 或文件夹> [--out <报告文件>]   （只读检查，列出调用非公开嵌套基类成员的调用点；不改输入文件）")
 if ($ObfuscarNupkg) {
     Write-Host ("  .NET 8 程序加 --obfuscar """ + (Join-Path $OutDir "obfuscar\GlobalTools.dll") + """")
 } else {

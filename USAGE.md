@@ -633,11 +633,103 @@ SHA256: ……
 
 **已验证**：`tests/benchmarks/test_platform_scan.ps1` 66 PASS，0 FAIL，3 INFO（2026-12-27）。规格见 `src/dotnet/platform_scan/spec.md`。
 
-## 19. 相关文件
+## 19. 只读检查：base_member_check
+
+**它做什么**：读取 .NET 程序集的元数据（不运行它），列出代码中调用“非公开嵌套基类”成员的调用点。这些调用点在保护版中可能抛出 `MissingMethodException`（见第 17 节限制 ②）。每一行给出调用方、调用方可见性、被调用的成员、声明它的类型和调用次数，并按等级排序：
+
+- 高：声明类型是嵌套类型，有效可见性为内部、受保护或受保护的内部，调用的是 get 或 set 访问器。
+- 中：声明类型是嵌套的内部类型，调用的是普通方法。
+- 低：声明类型是嵌套的受保护或受保护的内部类型，调用的是普通方法。
+- 信息：只列出，不判定。包括字段、静态成员、私有成员和事件访问器；公开的嵌套基类；顶层的非公开基类；调用方在基类之内；另一个程序集里的基类（无法解析可见性）。
+
+等级是按探针结果定的经验规则（Obfuscar 3.0.0-beta.22，`HidePrivateApi` 开启），不是对 Obfuscar 改名规则的模拟（规格第 5 节）。
+
+**不列出**：调用方是基类本身或其派生类（如 `base.` 调用）；构造函数；声明类型不是基类；公开的顶层基类；`System.` 和 `Microsoft.` 开头的基类。
+
+**它不能证明什么**：报告只说明这些调用点存在，不说明它们在运行时会被执行，也不说明保护版会失败。它只读元数据，看不到反射、运行时拼接的成员名和动态代理。它不修复问题：保护版的行为不变。
+
+它只写报告，不修改输入文件，不运行输入里的代码。`bs.exe` 不调用它。
+
+**构建**：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy.ps1
+```
+
+`deploy.ps1` 会生成 `dist\base_member_check.exe`，并把 `dnlib.dll` 放在同一目录。只想单独构建时，运行 `src\dotnet\base_member_check\build.ps1`（输出在源码目录，不入库）。
+
+**用法**：
+
+```powershell
+dist\base_member_check.exe <DLL 或文件夹> [--out <报告文件>]
+```
+
+- 不加 `--out`：报告打印到屏幕（标准输出）。
+- 加 `--out`：写入 UTF-8 文本文件（无 BOM）。报告文件不能是已存在的文件夹，也不能放在输入文件夹里；它的上级文件夹必须已存在（工具不会替你创建文件夹）。
+- 输入是文件夹时：只看该文件夹第一层的 `.dll`（不进子文件夹），按文件名排序。无法读取的 DLL 会被跳过：报告里为它写一段 `== 文件名 ==`，内容是 WARN 和原因；标准错误里写一行 WARN。
+
+示例（输出是一次真实运行的节选，取自测试用的探针程序集 `BmcProbe.dll`，不是你的程序。`SHA256` 的值随文件变化，这里省略；中间省略的行用“……”表示）：
+
+```powershell
+dist\base_member_check.exe .\protected\MyApp.dll --out .\base-report.txt
+```
+
+```
+base_member_check 报告（只读：没有修改输入，没有运行输入中的代码；只提示，不改保护）
+等级（只提示）：高、中、低、信息。判定规则见 spec.md 第 5 节。本报告不判断程序会不会走到这些调用点。
+
+== BmcProbe.dll ==
+SHA256: ……
+[高] 调用方 BmcProbe.InternalSide::GetIntDerName（调用方可见性：内部）→ get 访问器 get_Name，声明于嵌套类型 BmcProbe.OuterBaseAccess/IntBase（内部）× 1
+……
+[高] 调用方 BmcProbe.MainSide::GetIntDerName（调用方可见性：公开）→ get 访问器 get_Name，声明于嵌套类型 BmcProbe.OuterBaseAccess/IntBase（内部）× 1
+……
+[中] 调用方 BmcProbe.MainSide::CallIntDerGreet（调用方可见性：公开）→ 普通方法 Greet，声明于嵌套类型 BmcProbe.OuterBaseAccess/IntBase（内部）× 1
+……
+[低] 调用方 BmcProbe.MainSide::CallPIDerGreet（调用方可见性：公开）→ 普通方法 Greet，声明于嵌套类型 BmcProbe.OuterBaseAccess/PIBase（受保护的内部）× 1
+……
+[信息] 调用方 BmcProbe.OuterTop::CallTopGreet（调用方可见性：公开）→ 普通方法 Greet，声明于顶层类型 BmcProbe.TopBase（内部）× 1
+……
+
+汇总: 高 22，中 2，低 3，信息 4
+```
+
+**读报告**
+
+- 每个程序集一段：文件名、SHA256，然后是各条发现。最后一行是汇总：`汇总: 高 N，中 N，低 N，信息 N`。
+- 发现先按等级排序（高、中、低、信息）；同一等级内按调用方类型名、方法名、成员名排序。
+- 同一调用方方法、同一成员只记一行；`× N` 是这个方法里调用它的次数。
+- 调用方可见性是调用方方法的访问级别，与它所在类型（含所有外层类型）的有效可见性取交集。
+- 汇总和等级不影响退出码：有发现也返回 0。
+
+**退出码**
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 检查完成，报告已输出（有发现也是 0）。文件夹里至少有一个 DLL 被检查 |
+| 64 | 用法错误；或 `--out` 指向已存在的文件夹，或位于输入文件夹之内 |
+| 65 | 单个输入不是可读的托管 .NET 程序集（例如原生 DLL，或损坏）；或文件夹里没有一个可检查的托管 DLL（此时不写报告） |
+| 66 | 输入不存在；单个文件无法读取（例如被独占锁定）；文件夹无法列出。文件夹里单个无法读取的 DLL 只会被跳过 |
+| 70 | 内部错误；或检查期间输入文件被改动（结果作废） |
+| 73 | 无法写出报告（`--out` 的上级文件夹不存在、写入失败，或标准输出写入失败） |
+
+**限制**
+
+- 样本小：等级只来自 Obfuscar 3.0.0-beta.22 的探针结果；3.0.3 及以上版本未测（规格第 10 节）。
+- 字段、静态成员、私有成员和事件访问器没有实际测过，记为信息。构造函数调用不列出。
+- 派生类访问另一个嵌套基类实例的成员时，不列出（已知限制）。
+- 重载按参数类型区分。找不到同名且参数相同的成员时，只按名字匹配（例如泛型实例，参数类型写法不同），结果可能与实际声明不符（规格第 6 节第 3 步）。
+- 另一个程序集里的基类（不是 `System.` 或 `Microsoft.`）的成员调用都记为信息，报告可能较长。
+- 报告里有目标程序的类型名。规格建议把报告放在仓库之外（第 9 节）。
+
+**已验证**：`tests/benchmarks/test_base_member_check.ps1`：PASS 25，FAIL 0，NOT RUN 1（B9e：运行中输入被改动时返回 70，未实现），INFO 30，退出码 3（2026-12-29）。规格见 `src/dotnet/base_member_check/spec.md`。
+
+## 20. 相关文件
 
 - `src/dotnet/module_1a/spec.md`、`src/dotnet/module_1b/spec.md`、`src/dotnet/module_1c/spec.md`：各模块的规格与决定点。
 - `dependencies.md`：依赖清单与校验值。
 - `src/dotnet/module_2b/spec.md`、`src/native/module_3a/spec.md`、`src/dotnet/module_4a/spec.md`：`bs.exe`、3A、4A 的规格与决定点。规格面向开发者，不是使用说明。
 - `src/dotnet/ctor_param_check/spec.md`：只读检查工具的规格（用法见第 17 节）。
 - `src/dotnet/platform_scan/spec.md`：只读检查工具的规格（用法见第 18 节）。
+- `src/dotnet/base_member_check/spec.md`：只读检查工具的规格（用法见第 19 节）。
 - `tests/benchmarks/`：各模块的验收脚本（`powershell -ExecutionPolicy Bypass -File <脚本> -Confuser <路径>`）。
