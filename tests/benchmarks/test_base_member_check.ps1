@@ -1,13 +1,14 @@
 ﻿param([switch]$KeepWork)
-# base_member_check 基准（spec 第 11 节）。2026-12-28 按 D8 改写 B4 的等级和 R5 的 B4 预期，并新增 B11、B12（spec 11.2）。工具代码未编译时，T 组每项记为 FAIL。
+# base_member_check 基准（spec 第 11 节）。2026-12-28 按 D8 改写 B4 的等级和 R5 的 B4 预期，并新增 B11、B12（spec 11.2）。工具代码未编译时，T 组每项记为 FAIL。2026-12-29 加入 D11（B14、B15、R6–R8）和补测（B16–B20、R9–R13，spec 第 11.6 节）。
 # 前提：先运行 src\dotnet\base_member_check\build.ps1 编译工具；R 组和保护版检查还需要 deploy.ps1 生成的 dist\（bs.exe 与 Obfuscar）。
 # 四部分：
 #   SETUP  发布探针程序、编译假程序集和 IL 读取程序。
 #   R      运行时复核（不依赖工具）：探针在普通版和保护版（bs.exe 目录模式，Obfuscar 3.0.0-beta.22）中各运行一次。
-#          14 个判定用例与预测一致；48 个 INFO 用例只记录（其中 9 个对照 B4c、B4d、B4e 是第一次运行后加入的；30 个是 D11，2026-12-29 加入）。预测来自 ctor_param_check 的探针（spec 15.15–15.17）。
+#          14 个判定用例与预测一致；80 个 INFO 用例只记录（第一次运行前 30 个，其中 9 个对照 B4c、B4d、B4e 是第一次运行后加入的；D11 加入 30 个；补测加入 20 个，D11 与补测都是 2026-12-29 加入）。预测来自 ctor_param_check 的探针（spec 15.15–15.17）。
 #          R6–R8 是 D11 的检查（spec 第 12 节 D11）。它们的值是 2026-12-29 第一次运行后写定的观察值，不是事先的预测。
+#          R9–R13 是补测的检查（spec 第 11.6 节），同样是第一次运行后写定的观察值。
 #   IL     B10（不依赖工具）：dnlib 读取普通版 DLL，12 个调用点（B1、B2）真正声明的类型必须是嵌套基类。
-#   T      工具检查 B1–B9、B11–B15。B14、B15 是 D11 的检查（spec 第 12 节 D11）。工具未编译时每项记为 FAIL（STEP 2 要求每个检查项都给出 PASS 或 FAIL）。
+#   T      工具检查 B1–B9、B11–B20。B14、B15 是 D11 的检查（spec 第 12 节 D11）；B16–B20 是补测的检查（spec 第 11.6 节）。工具未编译时每项记为 FAIL（STEP 2 要求每个检查项都给出 PASS 或 FAIL）。
 # 退出码：0 没有 FAIL 和 NOT RUN；1 有 FAIL；3 只有 NOT RUN。
 
 $ErrorActionPreference = 'Stop'
@@ -175,7 +176,15 @@ $d11SelfOk = @(
 )
 $d11OuterInt = @('D11-self-int-method', 'D11-self-int-get', 'D11-self-int-set')
 $d11Ids = @($d11Der + $d11SelfOk + $d11OuterInt)
-$allIds = @($judged + $infoIds + $d11Ids)
+# 补测（2026-12-29 加入，只记录；spec 第 11.6 节）：覆写、泛型、接口、非派生的嵌套调用方，以及非基类的虚成员（对照）
+$extIds = @(
+    'OV-get-der', 'OV-method-der', 'OV-get-base', 'OV-method-base', 'OV-method-prot-base',
+    'GN-get-der', 'GN-method-der', 'GN-set-der', 'GN-get-direct', 'GN-method-direct', 'GN-method-prot-der',
+    'IF-method-iface', 'IF-get-iface', 'IF-method-impl',
+    'NC-get-helper', 'NC-method-helper', 'NC-get-helper-der', 'NC-method-prot-helper',
+    'VC-method-virt', 'VC-get-virt'
+)
+$allIds = @($judged + $infoIds + $d11Ids + $extIds)
 $predProt = @{
     'B1-get-int' = 'FAIL'; 'B1-method-int' = 'FAIL'; 'B1-get-prot' = 'FAIL'; 'B1-method-prot' = 'OK'; 'B1-get-pi' = 'FAIL'; 'B1-method-pi' = 'OK';
     'B2-set-int-direct' = 'FAIL'; 'B2-set-int-der' = 'FAIL'; 'B2-set-prot-direct' = 'FAIL'; 'B2-set-prot-der' = 'FAIL'; 'B2-set-pi-direct' = 'FAIL'; 'B2-set-pi-der' = 'FAIL';
@@ -215,7 +224,12 @@ $tNames = @(
     'B12 文件夹模式（D8）：退出码 0，行数与文件模式相同',
     'B13 外部基类的重载（D10）：OuterOverload 中 CallNoArg、CallInt 各 1 行，都是信息；CallStr（派生类自己的重载）不列出',
     'B14 派生类内的调用与基类自己的方法体（D11）：不列出（派生类 IDer、PDer、PIDer，嵌套派生类 INest、PNest、PINest，以及基类 IBase、PBase、PIBase 自己的方法）',
-    'B15 外层类 OuterSelf 直接调用嵌套基类的 9 个成员（D11 对照）：都列出，中 3（内部基类）、低 6（受保护与 protected internal）'
+    'B15 外层类 OuterSelf 直接调用嵌套基类的 9 个成员（D11 对照）：都列出，中 3（内部基类）、低 6（受保护与 protected internal）',
+    'B16 覆写（OuterOverride，补测）：5 行，经基类引用与经派生类引用的覆写都列出（IL 声明于基类），内部基类的 get 为高、方法为中，受保护基类的覆写为低',
+    'B17 泛型基类（OuterGeneric，补测）：6 行，内部泛型基类的 get 与 set 为高（经派生类与直接引用实例）、方法为中，受保护泛型基类的方法为低',
+    'B18 接口（OuterInterface，补测）：不列出（接口不是基类，0 行）',
+    'B19 嵌套在基类之内、不是派生类的调用方（OuterNonDerived，补测）：4 行，都是信息',
+    'B20 对照：非基类内部类型的虚成员（OuterVirtual，补测）：不列出（0 行）'
 )
 
 # ---- 准备 ----
@@ -253,7 +267,7 @@ if ($pubOk) {
     $plainMap = Get-Cases $plainRun.Out
 }
 $plainMissing = @($allIds | Where-Object { -not $plainMap.ContainsKey($_) })
-Check 'R' 'R1 普通版运行：退出码 0，62 个登记用例都有输出' (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMissing.Count -eq 0)) ((Get-RunNote $plainRun) + '；缺少 ' + $plainMissing.Count + ' 个')
+Check 'R' 'R1 普通版运行：退出码 0，82 个登记用例都有输出' (($null -ne $plainRun) -and ($plainRun.Code -eq 0) -and ($plainMissing.Count -eq 0)) ((Get-RunNote $plainRun) + '；缺少 ' + $plainMissing.Count + ' 个')
 
 $badPlain = @()
 foreach ($id in $judged) {
@@ -267,9 +281,10 @@ if ($pubOk -and (Test-Path -LiteralPath $bs) -and (Test-Path -LiteralPath $obfDl
     $bsRes = Invoke-Exe $bs @('protect', $pubPlain, '--out', $bOut, '--bin-dir', $distDir, '--obfuscar', $obfDll)
 }
 $protDll = $null
-if ($null -ne $bsRes) {
-    $pf = Get-ChildItem -LiteralPath $bOut -Recurse -Filter 'BmcProbe.dll' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $pf) { $protDll = $pf.FullName }
+if (($null -ne $bsRes) -and ($bsRes.Code -eq 0)) {
+    # 只用 bs.exe 的输出文件夹 protected\；退出码不是 0 时不运行保护版（R4、R5 随之记为 FAIL）
+    $pf = Join-Path $bOut 'protected\BmcProbe.dll'
+    if (Test-Path -LiteralPath $pf -PathType Leaf) { $protDll = $pf }
 }
 Check 'R' 'R3 bs.exe protect（目录模式，Obfuscar 规则与 2B 相同）：退出码 0，输出 BmcProbe.dll' (($null -ne $bsRes) -and ($bsRes.Code -eq 0) -and ($null -ne $protDll)) ((Get-RunNote $bsRes) + '；输出 ' + $(if ($null -ne $protDll) { '有' } else { '无' }))
 
@@ -280,7 +295,7 @@ if ($null -ne $protDll) {
     $protMap = Get-Cases $protRun.Out
 }
 $protMissing = @($allIds | Where-Object { -not $protMap.ContainsKey($_) })
-Check 'R' 'R4 保护版运行：退出码 0，62 个登记用例都有输出' (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMissing.Count -eq 0)) ((Get-RunNote $protRun) + '；缺少 ' + $protMissing.Count + ' 个')
+Check 'R' 'R4 保护版运行：退出码 0，82 个登记用例都有输出' (($null -ne $protRun) -and ($protRun.Code -eq 0) -and ($protMissing.Count -eq 0)) ((Get-RunNote $protRun) + '；缺少 ' + $protMissing.Count + ' 个')
 
 $badProt = @()
 foreach ($id in $judged) {
@@ -313,7 +328,51 @@ foreach ($id in $d11OuterInt) {
 }
 Check 'R' 'R8 D11：外层类 OuterSelf 直接调用内部基类的方法、读取和写入（3 个用例）：普通版正常，保护版抛 MissingMethodException（与 B1、B2 相同，见 spec 第 12 节 D11）（观察值）' ($badOuter.Count -eq 0) $(if ($badOuter.Count -eq 0) { '全部一致' } else { '不符：' + ($badOuter -join '; ') })
 
-foreach ($id in @($infoIds + $d11Ids)) {
+# R9–R13（补测，spec 第 11.6 节）：观察值，探针第一次运行后写定（不是事先的预测）。保护版抛出写作 EXC。
+$extPlain = @{
+    'OV-get-der' = 'bob'; 'OV-method-der' = 'hey'; 'OV-get-base' = 'bob'; 'OV-method-base' = 'hey'; 'OV-method-prot-base' = 'yo';
+    'GN-get-der' = 'ann'; 'GN-method-der' = 'hi'; 'GN-set-der' = 'ok'; 'GN-get-direct' = 'ann'; 'GN-method-direct' = 'hi'; 'GN-method-prot-der' = 'hi';
+    'IF-method-iface' = 'hi'; 'IF-get-iface' = 'ann'; 'IF-method-impl' = 'hi';
+    'NC-get-helper' = 'ann'; 'NC-method-helper' = 'hi'; 'NC-get-helper-der' = 'ann'; 'NC-method-prot-helper' = 'hi';
+    'VC-method-virt' = 'hi'; 'VC-get-virt' = 'ann'
+}
+$extProt = @{
+    'OV-get-der' = 'EXC'; 'OV-method-der' = 'EXC'; 'OV-get-base' = 'EXC'; 'OV-method-base' = 'EXC'; 'OV-method-prot-base' = 'yo';
+    'GN-get-der' = 'EXC'; 'GN-method-der' = 'EXC'; 'GN-set-der' = 'EXC'; 'GN-get-direct' = 'EXC'; 'GN-method-direct' = 'EXC'; 'GN-method-prot-der' = 'hi';
+    'IF-method-iface' = 'hi'; 'IF-get-iface' = 'ann'; 'IF-method-impl' = 'hi';
+    'NC-get-helper' = 'ann'; 'NC-method-helper' = 'hi'; 'NC-get-helper-der' = 'ann'; 'NC-method-prot-helper' = 'hi';
+    'VC-method-virt' = 'hi'; 'VC-get-virt' = 'ann'
+}
+# 一组用例的不符项：预期为 EXC 的，必须是 INFO 且抛出 MissingMethodException；其它必须是 INFO 且返回该值
+function Get-ExtBad([string[]]$ids, [string]$side, $map, $want) {
+    $bad = @()
+    foreach ($id in $ids) {
+        $w = $want[$id]
+        $ok = $map.ContainsKey($id) -and ($map[$id].Status -eq 'INFO')
+        if ($ok) {
+            if ($w -eq 'EXC') { $ok = ($map[$id].Detail -like '*MissingMethodException*') } else { $ok = ($map[$id].Detail -ceq $w) }
+        }
+        if (-not $ok) { $bad += ($side + ' ' + $id + ' ' + (Show-Case $map $id)) }
+    }
+    return $bad
+}
+$ovIds = @('OV-get-der', 'OV-method-der', 'OV-get-base', 'OV-method-base', 'OV-method-prot-base')
+$gnIds = @('GN-get-der', 'GN-method-der', 'GN-set-der', 'GN-get-direct', 'GN-method-direct', 'GN-method-prot-der')
+$ifIds = @('IF-method-iface', 'IF-get-iface', 'IF-method-impl')
+$ncIds = @('NC-get-helper', 'NC-method-helper', 'NC-get-helper-der', 'NC-method-prot-helper')
+$vcIds = @('VC-method-virt', 'VC-get-virt')
+$badOv = @(@(Get-ExtBad $ovIds '普通版' $plainMap $extPlain) + @(Get-ExtBad $ovIds '保护版' $protMap $extProt))
+Check 'R' 'R9 补测（覆写，5 个）：普通版返回 bob、hey、bob、hey、yo；保护版经内部基类的 4 个（经派生类与经基类引用）抛出 MissingMethodException，受保护基类的覆写返回 yo（观察值，spec 11.6）' ($badOv.Count -eq 0) $(if ($badOv.Count -eq 0) { '全部一致' } else { '不符：' + ($badOv -join '; ') })
+$badGn = @(@(Get-ExtBad $gnIds '普通版' $plainMap $extPlain) + @(Get-ExtBad $gnIds '保护版' $protMap $extProt))
+Check 'R' 'R10 补测（泛型，6 个）：内部泛型基类的 get、set、方法（经派生类与直接引用实例，5 个）抛出 MissingMethodException；受保护泛型基类的方法正常返回 hi（观察值，spec 11.6）' ($badGn.Count -eq 0) $(if ($badGn.Count -eq 0) { '全部一致' } else { '不符：' + ($badGn -join '; ') })
+$badIf = @(@(Get-ExtBad $ifIds '普通版' $plainMap $extPlain) + @(Get-ExtBad $ifIds '保护版' $protMap $extProt))
+Check 'R' 'R11 补测（接口，3 个）：普通版与保护版都正常返回（观察值；工具不列出，见 B18）' ($badIf.Count -eq 0) $(if ($badIf.Count -eq 0) { '全部一致' } else { '不符：' + ($badIf -join '; ') })
+$badNc = @(@(Get-ExtBad $ncIds '普通版' $plainMap $extPlain) + @(Get-ExtBad $ncIds '保护版' $protMap $extProt))
+Check 'R' 'R12 补测（嵌套在基类之内、不是派生类的调用方，4 个）：普通版与保护版都正常返回（观察值；工具记为信息，见 B19）' ($badNc.Count -eq 0) $(if ($badNc.Count -eq 0) { '全部一致' } else { '不符：' + ($badNc -join '; ') })
+$badVc = @(@(Get-ExtBad $vcIds '普通版' $plainMap $extPlain) + @(Get-ExtBad $vcIds '保护版' $protMap $extProt))
+Check 'R' 'R13 补测（对照：非基类内部类型的虚方法与虚属性，2 个）：普通版与保护版都正常返回，所以保护版的抛出与虚成员本身无关（观察值）' ($badVc.Count -eq 0) $(if ($badVc.Count -eq 0) { '全部一致' } else { '不符：' + ($badVc -join '; ') })
+
+foreach ($id in @($infoIds + $d11Ids + $extIds)) {
     Info 'R' ('INFO 用例 ' + $id) ('普通版 ' + (Show-Case $plainMap $id) + '；保护版 ' + (Show-Case $protMap $id))
 }
 
@@ -393,6 +452,25 @@ if (-not $toolReady) {
     $b15Got = @($rowsA | Where-Object { $_.Caller -ceq 'BmcProbe.OuterSelf' } | ForEach-Object { $_.Method + '=' + $_.Level } | Sort-Object)
     $b15Want = @('IBaseSelfGet=中', 'IBaseSelfMethod=中', 'IBaseSelfSet=中', 'PBaseSelfGet=低', 'PBaseSelfMethod=低', 'PBaseSelfSet=低', 'PIBaseSelfGet=低', 'PIBaseSelfMethod=低', 'PIBaseSelfSet=低') | Sort-Object
     Check 'T' $tNames[16] ((($b15Got) -join ';') -ceq (($b15Want) -join ';')) ('实际：' + ($b15Got -join '; '))
+
+    # B16–B20（补测，spec 第 11.6 节）：覆写、泛型基类、接口、嵌套在基类之内的非派生调用方，以及非基类的虚成员（对照）
+    $b16Got = @($rowsA | Where-Object { $_.Caller -ceq 'BmcProbe.OuterOverride' } | ForEach-Object { $_.Method + '=' + $_.Level } | Sort-Object)
+    $b16Want = @('OvGetBase=高', 'OvGetDer=高', 'OvMethodBase=中', 'OvMethodDer=中', 'OvMethodProtBase=低') | Sort-Object
+    Check 'T' $tNames[17] ((($b16Got) -join ';') -ceq (($b16Want) -join ';')) ('实际：' + ($b16Got -join '; '))
+
+    $b17Got = @($rowsA | Where-Object { $_.Caller -ceq 'BmcProbe.OuterGeneric' } | ForEach-Object { $_.Method + '=' + $_.Level } | Sort-Object)
+    $b17Want = @('GnGetDer=高', 'GnSetDer=高', 'GnGetDirect=高', 'GnMethodDer=中', 'GnMethodDirect=中', 'GnMethodProtDer=低') | Sort-Object
+    Check 'T' $tNames[18] ((($b17Got) -join ';') -ceq (($b17Want) -join ';')) ('实际：' + ($b17Got -join '; '))
+
+    $b18Got = @($rowsA | Where-Object { $_.Caller -ceq 'BmcProbe.OuterInterface' })
+    Check 'T' $tNames[19] ($b18Got.Count -eq 0) ('列出 ' + $b18Got.Count + ' 行')
+
+    $b19Got = @($rowsA | Where-Object { ($_.Caller -ceq 'BmcProbe.OuterNonDerived/NBase/Helper') -or ($_.Caller -ceq 'BmcProbe.OuterNonDerived/PNBase/PHelper') })
+    $b19Info = @($b19Got | Where-Object { $_.Level -ceq '信息' })
+    Check 'T' $tNames[20] (($b19Got.Count -eq 4) -and ($b19Info.Count -eq 4)) ('行 ' + $b19Got.Count + '，信息 ' + $b19Info.Count)
+
+    $b20Got = @($rowsA | Where-Object { $_.Caller -ceq 'BmcProbe.OuterVirtual' })
+    Check 'T' $tNames[21] ($b20Got.Count -eq 0) ('列出 ' + $b20Got.Count + ' 行')
 
     $rNoArg = Invoke-Tool @()
     $rBogus = Invoke-Tool @($plainDll, '--bogus')

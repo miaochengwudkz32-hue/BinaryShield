@@ -938,7 +938,7 @@ try {
 
     # E13：报告文件被其它程序独占锁定，写入失败 → 退出码 73（写入失败那一支；E9 测的是上级文件夹不存在）
     $e13Out = Join-Path $work 'r_e13_locked.txt'
-    [IO.File]::WriteAllText($e13Out, 'E13-KNOWN-CONTENT', (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($e13Out, 'E13-ORIGINAL-CONTENT', (New-Object Text.UTF8Encoding($false)))
     $rE13 = $null
     $e13Lock = $null
     try {
@@ -949,7 +949,7 @@ try {
         if ($null -ne $e13Lock) { $e13Lock.Dispose() }
     }
     $e13Text = Read-Text $e13Out
-    Check 'E' 'E13 报告文件被其它程序独占锁定（写入失败）：退出码 73，错误输出含无法写出报告文件，被锁定的文件内容不变，输入 SHA256 不变' (($null -ne $rE13) -and ($rE13.Code -eq 73) -and ($rE13.Err -like '*无法写出报告文件*') -and ($e13Text -eq 'E13-KNOWN-CONTENT') -and ((Get-Sha $dllA) -eq $shaA)) (Get-ToolNote $rE13)
+    Check 'E' 'E13 报告文件被其它程序独占锁定（写入失败）：退出码 73，错误输出含无法写出报告文件，被锁定的文件内容不变，输入 SHA256 不变' (($null -ne $rE13) -and ($rE13.Code -eq 73) -and ($rE13.Err -like '*无法写出报告文件*') -and ($e13Text -eq 'E13-ORIGINAL-CONTENT') -and ((Get-Sha $dllA) -eq $shaA)) (Get-ToolNote $rE13)
 
     # E14：输入在检查期间被改动（情况 c，退出码 70）。两个版本只有 PE 头里的 TimeDateStamp 一个字节不同（长度相同）。
     # 后台作业用临时文件加原子替换（File.Replace）在两个版本之间反复切换。运行 20 次，每次用新的 --out 路径。

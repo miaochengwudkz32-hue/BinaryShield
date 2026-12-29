@@ -40,7 +40,7 @@ namespace CtorCheck.Fixture
     }
 
     // A：内部类，只有默认构造函数；下面这些都不计：静态属性、索引器、公开字段、私有属性 → 不列出。
-    // B 组 N-NoPublicInstanceProps：STJ 只序列化公开实例属性，所以保护前后都是 {}。
+    // B 组 NoPublicInstanceProps（没有公开实例属性）：STJ 只序列化公开实例属性，所以保护前后都是 {}。
     internal sealed class PropEdge
     {
         public static int Shared { get; set; }
@@ -56,7 +56,7 @@ namespace CtorCheck.Fixture
     }
 
     // A：内部类，只有默认构造函数，属性全部继承自公开基类 → 不列出（属性声明在公开基类上，不计）。
-    // B 组 N-InheritedFromPublic：基类是公开的，保护后属性仍然公开，STJ 结果不变。
+    // B 组 PropInheritedFromPublicBase（属性声明在公开基类上）：基类是公开的，保护后属性仍然公开，STJ 结果不变。
     internal sealed class InheritedOnly : PublicBase
     {
     }

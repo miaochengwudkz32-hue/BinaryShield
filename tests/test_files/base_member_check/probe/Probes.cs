@@ -212,4 +212,119 @@ namespace BmcProbe
         public static object PINestGet() { return new PIBase.PINest().Get(); }
         public static object PINestSet() { return new PIBase.PINest().Set(); }
     }
+    // 补测（2026-12-29 加入，只记录）：派生类覆写（override）的方法与属性。经派生类引用（成员声明在派生类中）与经基类引用（成员声明在内部基类中）各一组；受保护基类的覆写也测一个。
+    public class OuterOverride
+    {
+        internal class OBase
+        {
+            public virtual string Name { get { return "ann"; } }
+            public virtual string Greet() { return "hi"; }
+        }
+        internal class ODer : OBase
+        {
+            public override string Name { get { return "bob"; } }
+            public override string Greet() { return "hey"; }
+        }
+        protected class PBase
+        {
+            public virtual string Greet() { return "hi"; }
+        }
+        protected class PDer : PBase
+        {
+            public override string Greet() { return "yo"; }
+        }
+
+        public static object OvGetDer() { return new ODer().Name; }
+        public static object OvMethodDer() { return new ODer().Greet(); }
+        public static object OvGetBase() { OBase b = new ODer(); return b.Name; }
+        public static object OvMethodBase() { OBase b = new ODer(); return b.Greet(); }
+        public static object OvMethodProtBase() { PBase b = new PDer(); return b.Greet(); }
+    }
+
+    // 补测（泛型，2026-12-29 加入，只记录）：内部泛型基类经派生类引用，直接引用泛型实例，以及受保护泛型基类经派生类引用。
+    public class OuterGeneric
+    {
+        internal class GBase<T>
+        {
+            public T Value { get; set; }
+            public string Name { get { return "ann"; } }
+            public string Greet() { return "hi"; }
+        }
+        internal class GDer : GBase<string> { }
+        protected class PGBase<T>
+        {
+            public string Greet() { return "hi"; }
+        }
+        protected class PGDer : PGBase<int> { }
+
+        public static object GnGetDer() { return new GDer().Name; }
+        public static object GnMethodDer() { return new GDer().Greet(); }
+        public static object GnSetDer() { GDer g = new GDer(); g.Value = "x"; return "ok"; }
+        public static object GnGetDirect() { return new GBase<int>().Name; }
+        public static object GnMethodDirect() { return new GBase<int>().Greet(); }
+        public static object GnMethodProtDer() { return new PGDer().Greet(); }
+    }
+
+    // 补测（接口，2026-12-29 加入，只记录）：经接口引用调用非公开接口的成员。接口不是基类，工具不列出；这里只记录保护版的运行结果。
+    public class OuterInterface
+    {
+        internal interface IGreeter
+        {
+            string Greet();
+            string Name { get; }
+        }
+        internal class IImpl : IGreeter
+        {
+            public string Greet() { return "hi"; }
+            public string Name { get { return "ann"; } }
+        }
+
+        public static object IfMethodIface() { IGreeter g = new IImpl(); return g.Greet(); }
+        public static object IfGetIface() { IGreeter g = new IImpl(); return g.Name; }
+        public static object IfMethodImpl() { return new IImpl().Greet(); }
+    }
+
+    // 补测（非派生的嵌套调用方，2026-12-29 加入，只记录）：调用方嵌套在基类之内，但不是它的派生类（工具记为信息）。内部与受保护两组。
+    public class OuterNonDerived
+    {
+        internal class NBase
+        {
+            public string Name { get { return "ann"; } }
+            public string Greet() { return "hi"; }
+            internal class Helper
+            {
+                public object ReadName(NBase b) { return b.Name; }
+                public object CallGreet(NBase b) { return b.Greet(); }
+                public object ReadDerName() { return new NDer().Name; }
+            }
+        }
+        internal class NDer : NBase { }
+        protected class PNBase
+        {
+            public string Greet() { return "hi"; }
+            protected internal class PHelper
+            {
+                public object CallGreet(PNBase b) { return b.Greet(); }
+            }
+        }
+
+        protected class PNDer : PNBase { }
+
+        public static object NcReadNameHelper() { return new NBase.Helper().ReadName(new NBase()); }
+        public static object NcCallGreetHelper() { return new NBase.Helper().CallGreet(new NBase()); }
+        public static object NcReadDerNameHelper() { return new NBase.Helper().ReadDerName(); }
+        public static object NcCallGreetProtHelper() { return new PNBase.PHelper().CallGreet(new PNBase()); }
+    }
+    // 对照（2026-12-29 加入，只记录）：虚方法与虚属性声明在内部类型中，这个类型不是任何类型的基类（工具不列出）。用来判断保护版的抛出是否只与虚成员有关。
+    public class OuterVirtual
+    {
+        internal class VNotBase
+        {
+            public virtual string Hi() { return "hi"; }
+            public virtual string Name { get { return "ann"; } }
+        }
+
+        public static object VMethod() { return new VNotBase().Hi(); }
+        public static object VGet() { return new VNotBase().Name; }
+    }
 }

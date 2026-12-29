@@ -5,7 +5,7 @@ namespace BmcProbe
     // 运行时复核（基准 R 组）。每个用例输出一行 CASE|<编号>|<状态>|<内容>，格式与 ctor_param_check 基准相同。
     // OK：正常返回，内容是返回值（get 为 ann，普通方法为 hi，set 为 ok）。
     // FAIL：抛出异常，内容是 exc:<异常类型名>。
-    // INFO：只记录，不判定（B3、B4 的 get 与普通方法、B5、B6、B4c 对照、B4d 与 B4e 对照，以及 D11）。
+    // INFO：只记录，不判定（B3、B4 的 get 与普通方法、B5、B6、B4c 对照、B4d 与 B4e 对照，以及 D11 和补测的 OV、GN、IF、NC 组，VC 是补测的对照）。
     public static class Program
     {
         public static int Main(string[] args)
@@ -85,6 +85,28 @@ namespace BmcProbe
             Run("D11-selfvia-int-method", () => OuterSelf.IDerCallSelfMethod(), true);
             Run("D11-selfvia-int-get", () => OuterSelf.IDerCallSelfGet(), true);
             Run("D11-selfvia-int-set", () => OuterSelf.IDerCallSelfSet(), true);
+            // 补测（2026-12-29 加入，只记录）：覆写、泛型、接口、非派生的嵌套调用方。
+            Run("OV-get-der", () => OuterOverride.OvGetDer(), true);
+            Run("OV-method-der", () => OuterOverride.OvMethodDer(), true);
+            Run("OV-get-base", () => OuterOverride.OvGetBase(), true);
+            Run("OV-method-base", () => OuterOverride.OvMethodBase(), true);
+            Run("OV-method-prot-base", () => OuterOverride.OvMethodProtBase(), true);
+            Run("GN-get-der", () => OuterGeneric.GnGetDer(), true);
+            Run("GN-method-der", () => OuterGeneric.GnMethodDer(), true);
+            Run("GN-set-der", () => OuterGeneric.GnSetDer(), true);
+            Run("GN-get-direct", () => OuterGeneric.GnGetDirect(), true);
+            Run("GN-method-direct", () => OuterGeneric.GnMethodDirect(), true);
+            Run("GN-method-prot-der", () => OuterGeneric.GnMethodProtDer(), true);
+            Run("IF-method-iface", () => OuterInterface.IfMethodIface(), true);
+            Run("IF-get-iface", () => OuterInterface.IfGetIface(), true);
+            Run("IF-method-impl", () => OuterInterface.IfMethodImpl(), true);
+            Run("NC-get-helper", () => OuterNonDerived.NcReadNameHelper(), true);
+            Run("NC-method-helper", () => OuterNonDerived.NcCallGreetHelper(), true);
+            Run("NC-get-helper-der", () => OuterNonDerived.NcReadDerNameHelper(), true);
+            Run("NC-method-prot-helper", () => OuterNonDerived.NcCallGreetProtHelper(), true);
+            // 对照（2026-12-29 加入，只记录）：非基类的虚成员。
+            Run("VC-method-virt", () => OuterVirtual.VMethod(), true);
+            Run("VC-get-virt", () => OuterVirtual.VGet(), true);
             return 0;
         }
 
