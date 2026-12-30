@@ -243,7 +243,7 @@
 
 | 类别（1A 的 `targetFramework`） | 数量 | 说明 |
 |---|---|---|
-| `.NETCoreApp,Version=v8.0` | 134 | 其中 Avalonia 包 39 个，应用自身（WDE.*、WoWDatabaseEditor、BaseDesktopLoader 等）52 个，其它第三方 43 个 |
+| `.NETCoreApp,Version=v8.0` | 134 | 其中 Avalonia 包 39 个，应用自身（SAMPLE.*、WoWDatabaseEditor、BaseDesktopLoader 等）52 个，其它第三方 43 个 |
 | `.NETCoreApp` v2.0–v7.0 | 54 | 不是 .NET 8，不纳入 |
 | `.NETStandard` v1.0–v2.1 | 34 | 不是 .NET 8，不纳入 |
 | `v4.0.30319`（.NET Framework） | 2 | 不纳入 |
@@ -287,7 +287,7 @@
 
 - 每个 `<Module>` 内的 `SkipNamespace` 与现有实现相同：一条 `rx` 正则（决定点 A）。规则文本不改。
 - 规则按命名空间生效，不按程序集名字生效。它覆盖的是命名空间为 `Avalonia`、`Avalonia.*`、`CompiledAvaloniaXaml`、`CompiledAvaloniaXaml.*` 的类型；嵌套类型按外层类型的命名空间计算。**它不覆盖框架包中的其它类型。**
-- **2026-12-20 更正**：原文写“Avalonia 包（39 个）的类型全部被跳过，实际不会被改名”，这是错的。用真实 1A 扫描 WDE 输出（.NET 8，134 个 DLL），13 个 Avalonia 框架包中共有 697 个未被跳过（`skip:false`）的类型不在规则内：Avalonia.Markup.Xaml.Loader 344 个（含 `XamlX.*` 与全局命名空间类型）、Avalonia.FreeDesktop 145 个、Avalonia.Win32 74 个、Avalonia.Win32.Automation 55 个、Avalonia.Base 30 个、Avalonia.Remote.Protocol 28 个，其余各 1–6 个。另有 AvaloniaStyles（WDE 自己的程序集，不是框架）201 个。之前报告的 297 个（5 个包）偏低，因为当时没有计入全局命名空间与嵌套类型。这些类型不被 `SkipNamespace` 跳过，因此会由 Obfuscar 处理；它们对运行时的影响未测试（见 14.10）。
+- **2026-12-20 更正**：原文写“Avalonia 包（39 个）的类型全部被跳过，实际不会被改名”，这是错的。用真实 1A 扫描样例程序的输出（.NET 8，134 个 DLL），13 个 Avalonia 框架包中共有 697 个未被跳过（`skip:false`）的类型不在规则内：Avalonia.Markup.Xaml.Loader 344 个（含 `XamlX.*` 与全局命名空间类型）、Avalonia.FreeDesktop 145 个、Avalonia.Win32 74 个、Avalonia.Win32.Automation 55 个、Avalonia.Base 30 个、Avalonia.Remote.Protocol 28 个，其余各 1–6 个。另有 AvaloniaStyles（样例程序自己的程序集，不是框架）201 个。之前报告的 297 个（5 个包）偏低，因为当时没有计入全局命名空间与嵌套类型。这些类型不被 `SkipNamespace` 跳过，因此会由 Obfuscar 处理；它们对运行时的影响未测试（见 14.10）。
 - 决定（用户，2026-12-20）：Avalonia 规则保持不变，不扩大规则，不增加白名单。上面的 697 个类型作为已知限制记录在 14.10，本次不改规则。
 - 程序集名字以 `Avalonia` 开头的 DLL 不会因此被自动排除。
 
@@ -301,7 +301,7 @@
 **J2. 默认纳入哪些 DLL（最重要）**
 - 字面要求是目录里所有 .NET 8 托管 DLL。实测会纳入 134 个，其中第三方 43 个（见 14.2）。
 - 推荐：默认纳入全部 .NET 8 托管 DLL，与要求一致；提供 `--exclude`。真实运行时，由操作者用 `--exclude` 排除第三方库。2A 只生成配置、不运行 Obfuscar，操作者可以在运行 Obfuscar 之前检查 `obf.xml` 中的 `<Module>` 列表。
-- 备选：默认只纳入白名单（例如 `WDE.*.dll` 与 `WoWDatabaseEditor.dll`）。更安全，但每个项目都要维护白名单。
+- 备选：默认只纳入白名单（例如 `SAMPLE.*.dll` 与 `WoWDatabaseEditor.dll`）。更安全，但每个项目都要维护白名单。
 - 理由：默认行为与要求一致，风险由检查步骤和 `--exclude` 控制。
 
 **J3. 非 .NET 8 的托管 DLL（实测 90 个，含 2 个 .NET Framework）**
@@ -314,7 +314,7 @@
 
 以下各项按推荐执行，如不同意请指出：
 
-- **J5. 1A 失败**（2026-12-20 复核后修改，经用户确认）：某个 DLL 的 1A 非零退出 → 跳过该 DLL，列出原因，输出 `WARNING:`，其余 DLL 照常处理，仍写出 `obf.xml`，**退出码 75**（外部工具失败；见 14.12）。没有任何 DLL 被纳入时退出码 75，不写文件。1A 退出码为 0 却没有生成清单 → 退出码 70，不写文件。原先的理由（“部分配置会静默漏掉模块”）与此相反：实测中整批失败会使 WDE 整个目录无法处理，因此改为跳过并列出，同时用非零退出码让调用方看见。
+- **J5. 1A 失败**（2026-12-20 复核后修改，经用户确认）：某个 DLL 的 1A 非零退出 → 跳过该 DLL，列出原因，输出 `WARNING:`，其余 DLL 照常处理，仍写出 `obf.xml`，**退出码 75**（外部工具失败；见 14.12）。没有任何 DLL 被纳入时退出码 75，不写文件。1A 退出码为 0 却没有生成清单 → 退出码 70，不写文件。原先的理由（“部分配置会静默漏掉模块”）与此相反：实测中整批失败会使样例程序整个目录无法处理，因此改为跳过并列出，同时用非零退出码让调用方看见。
 - **J6. 找不到 `module_1a.exe`**：退出码 66。与 2B 的 `--bin-dir` 默认值一致。
 - **J7. 对全部顶层 DLL 运行 1A，而不是只运行候选 DLL**：1A 的 `targetFramework` 是唯一的判断依据，运行前无法判断。代价是 224 次进程启动，耗时待基准测量。
 
@@ -376,9 +376,9 @@
 - **`--exclude` 模式的回溯（复核发现，已知限制）**：`GlobMatch` 把通配符转成正则，连续的 `*` 会造成指数级回溯。实测：40 字符文件名，5 个 `*` 约 16 ms，6 个约 124 ms，7 个约 690 ms；60 字符文件名，6 个 `*` 约 1.4 s，7 个约 11.4 s。只有操作者传入的模式会触发，结果是变慢，不是输出错误。改为迭代的通配符匹配即可消除，未改。
 - **1A 无超时，输出无上限（代码阅读，未测）**：子进程的 stdout 与 stderr 全部缓存在内存中；1A 挂起时 2A 会一直等待。
 - **`protected\` 中的旧文件不会清理（2026-12-30 测得）**：2A 只写 `obf.xml`。测试：`protected\` 中放一个旧 DLL，运行 module_2a（退出码 0）和 Obfuscar（退出码 0）后，旧文件仍在，SHA256 不变。经 bs.exe 不会遇到，因为 bs.exe 要求 `--out` 为空（USAGE.md 第 14 节）；直接运行 module_2a 或 Obfuscar 时会遇到。
-- **1A 崩溃信息的文字编码（实测）**：子进程的 stderr 按 UTF-8 解码，而 .NET 运行时的崩溃信息用系统代码页输出，因此跳过原因中的部分文字会乱码（WDE.SqlWorkbench.dll 的原因可见乱码）。只影响显示，不影响判断。未改。
+- **1A 崩溃信息的文字编码（实测）**：子进程的 stderr 按 UTF-8 解码，而 .NET 运行时的崩溃信息用系统代码页输出，因此跳过原因中的部分文字会乱码（SAMPLE.SqlWorkbench.dll 的原因可见乱码）。只影响显示，不影响判断。未改。
 - **被跳过的 DLL 不受保护（退出码 75 标明，见 14.12）**：配置仍写出，输出的保护目录缺少该 DLL。2B 的 75 表示“外部工具失败，没有可用的保护结果”；2A 的 75 表示“配置已写出，但有 DLL 未被纳入”。两者含义不完全相同，将来 2B 调用目录模式时必须区分。
-- **Avalonia 框架包中 697 个类型不在 `SkipNamespace` 规则内（2026-12-20 复核发现，已知限制；用户决定规则保持不变）**：规则只覆盖 `Avalonia`、`Avalonia.*`、`CompiledAvaloniaXaml`、`CompiledAvaloniaXaml.*` 命名空间。真实 WDE 输出中，13 个 Avalonia 框架包共有 697 个 `skip:false` 的类型不在规则内（数字与分布见 14.5）。Obfuscar 会对它们改名。事实：现有端到端测试没有检查这些类型改名后的运行结果。推测（未验证）：Avalonia.Markup.Xaml.Loader 等包中的类型若被 XAML 或反射按名字查找，改名可能导致运行失败。对策未定：扩大规则或增加白名单都会改变规则，需要单独决定。
+- **Avalonia 框架包中 697 个类型不在 `SkipNamespace` 规则内（2026-12-20 复核发现，已知限制；用户决定规则保持不变）**：规则只覆盖 `Avalonia`、`Avalonia.*`、`CompiledAvaloniaXaml`、`CompiledAvaloniaXaml.*` 命名空间。真实样例程序的输出中，13 个 Avalonia 框架包共有 697 个 `skip:false` 的类型不在规则内（数字与分布见 14.5）。Obfuscar 会对它们改名。事实：现有端到端测试没有检查这些类型改名后的运行结果。推测（未验证）：Avalonia.Markup.Xaml.Loader 等包中的类型若被 XAML 或反射按名字查找，改名可能导致运行失败。对策未定：扩大规则或增加白名单都会改变规则，需要单独决定。
 - **不在本次范围**：`bs.exe protect` 接受目录（2B 的改动，需要单独的规格）；运行 Obfuscar 本身；1A 的改动；把第三方库的白名单写进 2B。
 
 ### 14.11 实现结果（2026-12-20）
@@ -401,9 +401,9 @@
 复核发现两个会让目录模式整批失败的问题（均已实测）：
 
 1. `--exclude` 没有阻止 1A 运行：被排除的 DLL 仍被 1A 处理；若它使 1A 失败，整批以退出码 70 结束。修正：`--exclude` 在运行 1A 之前按文件名判断（基准 X1、X4）。
-2. 真实 WDE 输出中的 `WDE.SqlWorkbench.dll` 使真实 1A 以退出码 -532462766（0xE0434352，dnlib 的 `DataReaderException`）结束，整批以退出码 70 失败，WDE 整个目录无法处理。修正：1A 非零退出时跳过该 DLL，列出原因（单行，最多 300 字符），输出 `WARNING:`，其余 DLL 照常处理，仍写出 `obf.xml`，退出码 75（基准 X2a、X2f、X3、D7）。1A 退出码为 0 却没有清单仍是 70（基准 X5）。
+2. 真实样例程序的输出中的 `SAMPLE.SqlWorkbench.dll` 使真实 1A 以退出码 -532462766（0xE0434352，dnlib 的 `DataReaderException`）结束，整批以退出码 70 失败，样例程序整个目录无法处理。修正：1A 非零退出时跳过该 DLL，列出原因（单行，最多 300 字符），输出 `WARNING:`，其余 DLL 照常处理，仍写出 `obf.xml`，退出码 75（基准 X2a、X2f、X3、D7）。1A 退出码为 0 却没有清单仍是 70（基准 X5）。
 
-真实运行（WDE 的 225 个 DLL，真实的 module_1a.exe）：退出码 75；纳入 134，跳过 91；`WDE.SqlWorkbench.dll` 列为 1A 失败，并输出 `WARNING:`。`obf.xml` 已写出（134 个 `<Module>`，不含 `WDE.SqlWorkbench.dll`）；未运行 Obfuscar，未检查保护结果。
+真实运行（样例程序的 225 个 DLL，真实的 module_1a.exe）：退出码 75；纳入 134，跳过 91；`SAMPLE.SqlWorkbench.dll` 列为 1A 失败，并输出 `WARNING:`。`obf.xml` 已写出（134 个 `<Module>`，不含 `SAMPLE.SqlWorkbench.dll`）；未运行 Obfuscar，未检查保护结果。
 
 决定与风险：
 - 退出码 75：有 DLL 因 1A 失败而未被纳入时返回 75（用户决定，2026-12-20）。配置仍写出。2B 中 75 表示外部工具失败，与此处的含义相近但不同，见 14.10。

@@ -4,7 +4,7 @@ using System.IO;
 using System.Text;
 
 // Test stub standing in for module_1a.exe (directory benchmark, 2026-12-20).
-//   Crash.dll       -> exit -532462766 (0xE0434352), like the real 1A crash on WDE.SqlWorkbench.dll; no manifest
+//   Crash.dll       -> exit -532462766 (0xE0434352), like the real 1A crash on SAMPLE.SqlWorkbench.dll; no manifest
 //   Broken.dll      -> exit 70
 //   NoManifest.dll  -> exit 0 without writing a manifest
 //   Mismatch.dll    -> writes a manifest with one skip:true namespace that the Avalonia rule does not cover
