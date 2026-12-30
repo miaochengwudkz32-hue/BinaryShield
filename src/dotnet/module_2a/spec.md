@@ -235,15 +235,15 @@
 
 让 2A 接受一个目录作为输入：对目录顶层的每个 .NET 8 托管 DLL 生成一个 `<Module>`，全部合并进同一份 `obf.xml`。Avalonia 排除规则（第 5 节）保持不变，并且对每一个 `<Module>` 都使用同样的 `SkipNamespace rx` 正则。
 
-动机：2026-12-20 的测试中，`bs.exe protect` 只能处理单个 DLL，结果只保护了 WoWDatabaseEditor 的启动器 DLL（9 个类型）。其余 223 个依赖没有被保护。要覆盖整个应用，2A 需要接受目录。
+动机：2026-12-20 的测试中，`bs.exe protect` 只能处理单个 DLL，结果只保护了一个第三方桌面程序的启动器 DLL（9 个类型）。其余 223 个依赖没有被保护。要覆盖整个应用，2A 需要接受目录。
 
 ### 14.2 实测依据
 
-数据来自 WoWDatabaseEditor（BAndysc/WoWDatabaseEditor，MIT）的 Release 构建输出，顶层共 224 个 DLL。每个 DLL 都用 Module 1A 读取了 `targetFramework`。
+数据来自一个第三方开源桌面程序（MIT 许可）的 Release 构建输出，顶层共 224 个 DLL。每个 DLL 都用 Module 1A 读取了 `targetFramework`。
 
 | 类别（1A 的 `targetFramework`） | 数量 | 说明 |
 |---|---|---|
-| `.NETCoreApp,Version=v8.0` | 134 | 其中 Avalonia 包 39 个，应用自身（SAMPLE.*、WoWDatabaseEditor、BaseDesktopLoader 等）52 个，其它第三方 43 个 |
+| `.NETCoreApp,Version=v8.0` | 134 | 其中 Avalonia 包 39 个，应用自身（SAMPLE.*、被测程序自己的 DLL、BaseDesktopLoader 等）52 个，其它第三方 43 个 |
 | `.NETCoreApp` v2.0–v7.0 | 54 | 不是 .NET 8，不纳入 |
 | `.NETStandard` v1.0–v2.1 | 34 | 不是 .NET 8，不纳入 |
 | `v4.0.30319`（.NET Framework） | 2 | 不纳入 |
@@ -301,7 +301,7 @@
 **J2. 默认纳入哪些 DLL（最重要）**
 - 字面要求是目录里所有 .NET 8 托管 DLL。实测会纳入 134 个，其中第三方 43 个（见 14.2）。
 - 推荐：默认纳入全部 .NET 8 托管 DLL，与要求一致；提供 `--exclude`。真实运行时，由操作者用 `--exclude` 排除第三方库。2A 只生成配置、不运行 Obfuscar，操作者可以在运行 Obfuscar 之前检查 `obf.xml` 中的 `<Module>` 列表。
-- 备选：默认只纳入白名单（例如 `SAMPLE.*.dll` 与 `WoWDatabaseEditor.dll`）。更安全，但每个项目都要维护白名单。
+- 备选：默认只纳入白名单（例如 `SAMPLE.*.dll` 与某个程序的主 DLL）。更安全，但每个项目都要维护白名单。
 - 理由：默认行为与要求一致，风险由检查步骤和 `--exclude` 控制。
 
 **J3. 非 .NET 8 的托管 DLL（实测 90 个，含 2 个 .NET Framework）**

@@ -232,7 +232,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 
 ### 16.1 为什么要做
 
-- 2026-12-20 的测试（WoWDatabaseEditor 的运行目录，顶层 224 个 DLL）：`bs protect` 只能处理单个 DLL，只保护了启动器 DLL（9 个类型），其余 223 个依赖原样复制，没有被保护（2A 第 14.1–14.2 节）。
+- 2026-12-20 的测试（一个第三方桌面程序的运行目录，顶层 224 个 DLL）：`bs protect` 只能处理单个 DLL，只保护了启动器 DLL（9 个类型），其余 223 个依赖原样复制，没有被保护（2A 第 14.1–14.2 节）。
 - 目标程序是完整的 Avalonia 运行目录（CLAUDE.md 的 W4）。没有目录输入，`bs protect` 无法保护它的大部分 DLL。
 
 ### 16.2 输入
