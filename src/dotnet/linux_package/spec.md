@@ -1,6 +1,6 @@
 # Linux 交付打包 — spec（STEP 1，已确认）
 
-**状态：STEP 1 已确认（2026-12-22）。** L1–L4 按推荐确认。STEP 2 基准：`tests/benchmarks/test_linux_package.ps1`。**STEP 3–5 完成（2026-12-22）：** 构建脚本 `build_linux_package.ps1` 和安装说明模板已写（细节见 §3.2）。**基准 17 项检查 0 FAIL、0 NOT RUN（`-RunUi`，2026-12-22）**：P6 在解锁桌面上通过，plain 与 package 各 10/10，鼠标输入只落在 ListDemo 上。STEP 6 自审未发现需要修改的问题。STEP 8：DeepSeek 审过一次摘录（回复"没有发现真实缺陷"）；Claude 审查暂不做。
+**状态：STEP 1 已确认（2026-12-22）。** L1–L4 按推荐确认。STEP 2 基准：`tests/benchmarks/test_linux_package.ps1`。**STEP 3–5 完成（2026-12-22）：** 构建脚本 `build_linux_package.ps1` 和安装说明模板已写（细节见 §3.2）。**基准 17 项检查 0 FAIL、0 NOT RUN（`-RunUi`，2026-12-22）**：P6 在解锁桌面上通过，plain 与 package 各 10/10，鼠标输入只落在 ListDemo 上。STEP 6 自审未发现需要修改的问题。STEP 8：DeepSeek 审过一次摘录（回复"没有发现真实缺陷"）；Claude 审查暂不做。linux_package 的主要文件已提交到本地 main，并已同步到公开仓库；P6 扩展（`ui_test.ps1` 的 `-AppName`，以及 `-ProtectExclude` 等参数）于 2026-12-30 通过 UI 测试后提交到本地 main（见 §3.2 末尾）。
 **名称**：linux_package（未编号，L4 已确认）。**位置**：`src/dotnet/linux_package/`（L4 已确认）。
 
 ## 1. 目的
@@ -51,6 +51,7 @@ powershell -ExecutionPolicy Bypass -File src\dotnet\linux_package\build_linux_pa
 - **package-report.txt**：核对结果（PASS/FAIL 和细节）、bs.exe 退出码、包内每个 ELF 文件的格式和来源（来自 `ListDemo.deps.json` 的原生资产，找不到时写"SDK 输出"）。不含绝对路径。
 - **核对项与基准的对应**：V1↔P1，V2↔P2，V3↔P3，V4↔P7，V5↔P9，V6↔P5（pdb 部分），V7↔P8，V8↔P4，V9↔P5（逐字节部分）。P6 不在脚本里，只在基准里（需要 `-RunUi`）。
 - **手工检查的拒绝路径**（不在基准里，2026-12-22）：`-OutDir` 非空 → 64；`-WorkDir` 不是本脚本建的 → 64，里面的文件保留；`-ObfuscarDll` 缺失 → 66。
+- **2026-12-30 扩展**：`build_linux_package.ps1` 新增 `-ProtectExclude "<模式>"`：用 `;` 分隔多个模式，每个模式作为一个 `--exclude` 传给 bs.exe（默认空，bs.exe 的参数不变）。它是字符串而不是数组，因为 `powershell -File` 只保留数组参数的第一个元素（已测）。只端到端测过单个模式（`Avalonia*.dll`），`;` 分隔未端到端测试。`test_linux_package.ps1` 新增 `-ProjectPath`、`-AppName`、`-ProtectExclude`、`-ExpectedItems`、`-ButtonX`、`-ButtonY`、`-UiOutDir`（后五项只影响 P6）。`ui_test.ps1` 新增 `-AppName`（进程名、窗口标题前缀 `<AppName>*`、Linux 可执行文件名）。P1–P9 的检查编号不变；默认值仍是 ListDemo。测试（WSLg，桌面解锁）：另一个 Avalonia 测试程序的 P6 运行 17/17（`-ButtonX 137 -ButtonY 98`，普通版与包各 10/10）；ListDemo 回归 17/17（默认参数）。
 
 ## 4. 方法
 

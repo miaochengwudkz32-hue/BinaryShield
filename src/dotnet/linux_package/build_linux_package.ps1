@@ -9,7 +9,7 @@
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File build_linux_package.ps1 [-OutDir <dir>] [-WorkDir <dir>] [-ObfuscarDll <GlobalTools.dll>]
-#                                      [-ProjectPath <csproj>] [-BinDir <dir>] [-AppName <name>] [-CleanWork]
+#                                      [-ProjectPath <csproj>] [-BinDir <dir>] [-AppName <name>] [-ProtectExclude "<patterns>"] [-CleanWork]
 #   Defaults (relative to the repository root):
 #     -OutDir       tests\dotnet8_avalonia\out\linux_package        must not exist, or must be an empty folder
 #     -WorkDir      tests\dotnet8_avalonia\out\linux_package_work   made by this script; replaced on the next run
@@ -17,6 +17,7 @@
 #     -ProjectPath  tests\dotnet8_avalonia\ListDemo\ListDemo.csproj
 #     -BinDir       dist                                            folder with bs.exe and its helpers
 #     -AppName      ListDemo
+#     -ProtectExclude  none. Patterns separated by ";" (for example "Avalonia*.dll"); each one is passed to bs.exe as --exclude.
 #   The work folder is kept after a successful run (publish output and bs.exe output). -CleanWork deletes it.
 #
 # Exit codes: 0 = package built and verified
@@ -34,6 +35,9 @@ param(
     [string]$ProjectPath = "",
     [string]$BinDir = "",
     [string]$AppName = "ListDemo",
+    # Patterns separated by ";" (for example "Avalonia*.dll"); each one is passed to bs.exe as --exclude.
+    # A string, not an array: powershell -File keeps only the first element of an array argument.
+    [string]$ProtectExclude = "",
     [switch]$CleanWork
 )
 
@@ -256,7 +260,13 @@ Write-Host ("publish ok: " + $pubDir)
 
 # ---------- 2. protect ----------
 Write-Host "=== 2. protect the publish output with bs.exe (directory mode) ==="
-$bs = Invoke-Tool $bsExe @("protect", $pubDir, "--out", $bsOut, "--obfuscar", $ObfuscarDll, "--bin-dir", $BinDir)
+$bsArgs = @("protect", $pubDir, "--out", $bsOut, "--obfuscar", $ObfuscarDll, "--bin-dir", $BinDir)
+if ($ProtectExclude) {
+    foreach ($pat in @($ProtectExclude -split ";")) {
+        if ($pat.Trim()) { $bsArgs += @("--exclude", $pat.Trim()) }
+    }
+}
+$bs = Invoke-Tool $bsExe $bsArgs
 Set-Content -LiteralPath (Join-Path $WorkDir "bs.log") -Value $bs.Out -Encoding UTF8
 $protDir = Join-Path $bsOut "protected"
 if (($bs.Code -ne 0) -or (-not (Test-Path -LiteralPath $protDir -PathType Container))) {

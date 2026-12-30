@@ -1,4 +1,5 @@
 # UI test for ListDemo (Avalonia .NET 8: 10,000-item ListBox, data binding, button click).
+# Other Avalonia test apps: -AppName (process name, window title, executable) and -ExpectedItems.
 # Starts the app, clicks the button and scrolls the list with real mouse input,
 # takes screenshots, and checks the app's own test log.
 #
@@ -37,14 +38,17 @@ param(
     [int]$WheelDelayMs = 120,
     # Rounds of re-sending missing wheel notches (see the wheel section below).
     [int]$MaxWheelRetries = 2,
-    [int]$ExpectedItems = 10000
+    [int]$ExpectedItems = 10000,
+    # Process name (pkill -x), window title prefix (MainWindowTitle -like "<AppName>*") and executable name in Linux mode.
+    # The default ListDemo keeps the behaviour of earlier runs.
+    [string]$AppName = "ListDemo"
 )
 
 $ErrorActionPreference = "Stop"
 # Any error that stops the script (for example a capture that keeps failing) must still stop the app.
 # Without this, the failed P6 runs on 2026-12-22 left ListDemo running in WSL.
 trap {
-    if ($linuxMode) { & wsl.exe -d Ubuntu -- pkill -x ListDemo | Out-Null }
+    if ($linuxMode) { & wsl.exe -d Ubuntu -- pkill -x $AppName | Out-Null }
     if ($proc -and -not $proc.HasExited) { try { $proc.Kill() } catch { } }
     "SUMMARY: FAIL ($Label) - script error, app stopped: $($_.Exception.Message)"
     exit 1
@@ -152,7 +156,7 @@ if ($linuxMode) {
     $linuxDir = $LinuxExe.Substring(0, $LinuxExe.LastIndexOf("/"))
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "wsl.exe"
-    $psi.Arguments = "-d Ubuntu --cd $linuxDir -- env $LinuxEnv ./ListDemo"
+    $psi.Arguments = "-d Ubuntu --cd $linuxDir -- env $LinuxEnv ./$AppName"
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
@@ -161,7 +165,7 @@ if ($linuxMode) {
 }
 
 function Stop-App {
-    if ($linuxMode) { & wsl.exe -d Ubuntu -- pkill -x ListDemo | Out-Null }
+    if ($linuxMode) { & wsl.exe -d Ubuntu -- pkill -x $AppName | Out-Null }
     if ($proc -and -not $proc.HasExited) { try { $proc.Kill() } catch { } }
 }
 
@@ -176,7 +180,7 @@ for ($i = 0; $i -lt 60 -and $hwnd -eq [IntPtr]::Zero; $i++) {
     Start-Sleep -Milliseconds 500
     if ($linuxMode) {
         # WSLg adds the distro name to the window title ("ListDemo (Ubuntu)"), so match by prefix.
-        $w = Get-Process | Where-Object { $_.MainWindowTitle -like "ListDemo*" } | Select-Object -First 1
+        $w = Get-Process | Where-Object { $_.MainWindowTitle -like "$AppName*" } | Select-Object -First 1
         if ($w) { $hwnd = $w.MainWindowHandle }
     } else {
         $proc.Refresh()
@@ -185,12 +189,12 @@ for ($i = 0; $i -lt 60 -and $hwnd -eq [IntPtr]::Zero; $i++) {
     }
 }
 if ($hwnd -eq [IntPtr]::Zero) {
-    Check "window appears" $false "no window titled ListDemo"
+    Check "window appears" $false "no window titled $AppName"
     Stop-App
     "SUMMARY: FAIL ($Label) - window never appeared"
     exit 2
 }
-if ($linuxMode) { $titleInfo = "title: ListDemo (WSLg)" } else { $titleInfo = "title: $($proc.MainWindowTitle)" }
+if ($linuxMode) { $titleInfo = "title: $AppName (WSLg)" } else { $titleInfo = "title: $($proc.MainWindowTitle)" }
 Check "window appears" $true $titleInfo
 
 # Wait until the window content stops changing (three identical screenshots in a row, 500 ms apart).
@@ -217,11 +221,11 @@ Start-Sleep -Milliseconds 300
 $r = New-Object Native+RECT
 [void][Native]::GetWindowRect($hwnd, [ref]$r)
 $front = ([Native]::GetForegroundWindow() -eq $hwnd)
-Check "ListDemo is in front before input" $front "if not, no mouse input was sent (the screen may be locked)"
+Check "$AppName is in front before input" $front "if not, no mouse input was sent (the screen may be locked)"
 if (-not $front) {
     Stop-App
     Restore-Focus
-    "SUMMARY: FAIL ($Label) - ListDemo could not be brought to the front; no mouse input was sent"
+    "SUMMARY: FAIL ($Label) - $AppName could not be brought to the front; no mouse input was sent"
     exit 1
 }
 $shotStart = Join-Path $shotDir "01_start.png"
@@ -231,7 +235,7 @@ Save-WindowShot $hwnd $shotStart
 $cx = $r.Left + $ButtonX
 $cy = $r.Top + $ButtonY
 if ([Native]::RootWindowAt($cx, $cy) -ne $hwnd) {
-    Check "click point is over ListDemo" $false "point=($cx,$cy) is over another window; no click was sent"
+    Check "click point is over $AppName" $false "point=($cx,$cy) is over another window; no click was sent"
     Stop-App
     Restore-Focus
     "SUMMARY: FAIL ($Label) - the click point is over another window; no input was sent"
@@ -253,7 +257,7 @@ Save-WindowShot $hwnd $shotClicks
 $lx = $r.Left + [int](($r.Right - $r.Left) / 2)
 $ly = $r.Top + [int](($r.Bottom - $r.Top) * 0.6)
 if ([Native]::RootWindowAt($lx, $ly) -ne $hwnd) {
-    Check "wheel point is over ListDemo" $false "point=($lx,$ly) is over another window; no wheel input was sent"
+    Check "wheel point is over $AppName" $false "point=($lx,$ly) is over another window; no wheel input was sent"
     Stop-App
     Restore-Focus
     "SUMMARY: FAIL ($Label) - the wheel point is over another window; no input was sent"

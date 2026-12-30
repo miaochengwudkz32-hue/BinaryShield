@@ -631,7 +631,7 @@ SHA256: ……
 - P1 的库列表固定（见规格第 4 节）。不检查原生库本身的内容（C/C++ 代码）。
 - 结果只对检查时的文件有效；检查期间文件被改动时返回 70。
 
-**已验证**：`tests/benchmarks/test_platform_scan.ps1` 66 PASS，0 FAIL，3 INFO（2026-12-27）。规格见 `src/dotnet/platform_scan/spec.md`。
+**已验证**：`tests/benchmarks/test_platform_scan.ps1` 69 PASS，0 FAIL，3 INFO（2026-12-30；2026-12-27 的 66 PASS 之后加入了 A-13 至 A-15）。规格见 `src/dotnet/platform_scan/spec.md`。
 
 ## 19. 只读检查：base_member_check
 

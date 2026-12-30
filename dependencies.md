@@ -1,7 +1,7 @@
 # 依赖与版本登记（dependencies.md）
 
 > 本文件登记项目实际使用的库和版本。README 的"锁定技术栈"若有调整，必须在此记录原因。
-> 最近更新：2026-12-23（登记 WSL 上的 .NET 8 运行时；登记 Windows 的 dotnet SDK 9.0.320）
+> 最近更新：2026-12-30（新增 LIEF 与 MinGW 的本地哈希，见下方两节；2026-12-23 登记 WSL 上的 .NET 8 运行时与 Windows 的 dotnet SDK 9.0.320）
 
 ## 已确认的技术决策（Module 1A，经人工确认）
 
@@ -30,9 +30,63 @@
 | 演示工具链：C++ 编译器 | MinGW-w64 GCC（WinLibs POSIX UCRT） | 16.2.0（r3） | winget `BrechtSanders.WinLibs.POSIX.UCRT`（2026-11-14 经用户授权安装） | ✅ 已安装 |
 | 演示工具链：Rust | rustup 1.29.3，rustc 1.100.0，`stable-x86_64-pc-windows-gnu` | 1.100.0 | winget `Rustlang.Rustup`（2026-11-14 经用户授权安装）；GNU 工具链用 `rustup toolchain install` 安装 | ✅ 已安装（默认 MSVC 工具链不可用，缺 `link.exe`） |
 | 3A 原生工具链（C 核心与 C++ 包装层，决定 K，2026-11-20） | MinGW-w64 GCC（WinLibs POSIX UCRT） | 16.2.0（r3），同上方演示行 | winget `BrechtSanders.WinLibs.POSIX.UCRT`，已安装；同包含 cmake、ninja、mingw32-make。VC++ 未安装，MSVC 方案取消 | ✅ 已安装 |
-| PE 解析（3A 包装层，决定 L） | LIEF | 1.0.0（tag `1.0.0`，tag 对象 `1280d788…`，commit `d05b3499…`，Apache-2.0） | 源码包 `https://codeload.github.com/lief-project/LIEF/tar.gz/refs/tags/1.0.0`，文件 `LIEF-1.0.0.tar.gz`，20,009,137 字节，SHA256 `2CF412695FF739D82E129DB441E5C2025F3BB4873A3D3A1D3DD4CF300B682ABD`（GitHub 不提供源码包的官方哈希，此值为本地计算，用于今后比对）。解压到 `tools\LIEF-1.0.0\src`；`examples/python`、`examples/rust` 两个符号链接在 Windows 上未能创建，不影响 `LIB_LIEF`。构建：MinGW GCC 16.2，`LIEF_ASM=OFF`，PE + COFF，其余模块关闭，结果 291/291 通过。链接需追加 `-lws2_32 -lbcrypt`（放在 `libLIEF.a` 之后）。门槛 1（解析 PE）PASS。 | ✅ 源码已下载并核对；MinGW 构建通过；解析 PE 门槛通过；PE 写回门槛通过（新增节、改入口点，运行结果与原程序一致）。COFF 符号表指针问题已在代码中处理：写回后修正 `PointerToSymbolTable`，并比较符号表（`module_3a.c` 第 596–613、723 行；spec 第 5.2 节第 11 步）。spec 第 2.3 节保留缺陷的原始描述 |
+| PE 解析（3A 包装层，决定 L） | LIEF | 1.0.0（tag `1.0.0`，tag 对象 `1280d788…`，commit `d05b3499…`，Apache-2.0） | 源码包 `https://codeload.github.com/lief-project/LIEF/tar.gz/refs/tags/1.0.0`，文件 `LIEF-1.0.0.tar.gz`，20,009,137 字节，SHA256 `2CF412695FF739D82E129DB441E5C2025F3BB4873A3D3A1D3DD4CF300B682ABD`（尚未核实上游是否提供源码包的官方哈希；此值为本地计算，用于今后比对）。解压到 `tools\LIEF-1.0.0\src`；`examples/python`、`examples/rust` 两个符号链接在 Windows 上未能创建，不影响 `LIB_LIEF`。构建：MinGW GCC 16.2，`LIEF_ASM=OFF`，PE + COFF，其余模块关闭，结果 291/291 通过。链接需追加 `-lws2_32 -lbcrypt`（放在 `libLIEF.a` 之后）。门槛 1（解析 PE）PASS。 | ✅ 源码已下载并核对；MinGW 构建通过；解析 PE 门槛通过；PE 写回门槛通过（新增节、改入口点，运行结果与原程序一致）。COFF 符号表指针问题已在代码中处理：写回后修正 `PointerToSymbolTable`，并比较符号表（`module_3a.c` 第 596–613、723 行；spec 第 5.2 节第 11 步）。spec 第 2.3 节保留缺陷的原始描述 |
 | 反汇编（3A 门槛 2，决定 L） | LIEF Extended（不在公开源码包内） | — | 反汇编与汇编器属于 LIEF Extended（`doc/sphinx/extended/intro.rst`，需用 GitHub 账号登录 `extended.lief.re`）。`LIEF_ASM=ON` 时 `src/asm/asm.cpp` 不编译，链接失败（缺 `demangle` 与扩展版符号）；`LIEF_ASM=OFF` 时运行报 "Assembler/disassembler not available"。**门槛 2 FAIL，与编译器无关，MSVC 也无法解决。** | ❌ 未通过（LIEF 公开源码不含反汇编）；由 Capstone 5.0.9 替代，见下一行 |
 | 反汇编（3A 门槛 2，决定 L 的替代） | Capstone | 5.0.9（release 2026-05-28，GitHub 上标为稳定版的最新版；6.0.0-Alpha11 更新但名称含 Alpha，未采用），BSD（`LICENSE.TXT`） | 源码包 `https://github.com/capstone-engine/capstone/releases/download/5.0.9/capstone-5.0.9.tar.xz`，4,916,468 字节，SHA256 `1B70351879F6998998EBCBE09BD5F3C5E27127E985AF14722CBE52C11C35178E`，与上游 `capstone-5.0.9.tar.xz.sha256` 一致（已核对）。解压到 `tools\Capstone-5.0.9\src`，构建目录 `tools\Capstone-5.0.9\build`：MinGW GCC 16.2，静态库，仅 x86（`CAPSTONE_X86_SUPPORT=ON`、`CAPSTONE_ARCHITECTURE_DEFAULT=OFF`），无测试与 cstool。产物 `libcapstone.a`，2,445 KB。使用方编译时需定义 `CAPSTONE_STATIC`。 | ✅ 已下载并核对；MinGW 构建通过；RIP 相对 LEA 门槛 PASS |
+
+## 本地哈希记录（2026-12-30；只计算本机文件，未联网）
+
+说明：下表是本机文件的 SHA256（`Get-FileHash`）。尚未与上游核对（没有查询上游是否提供摘要或校验值），所以它们只能用来发现以后本地副本是否被改动，**不能证明文件与上游一致**。
+
+### LIEF 1.0.0：源码包与 third-party 压缩包（`tools\LIEF-1.0.0\`）
+
+| 文件（相对 `tools\LIEF-1.0.0\`） | 字节 | SHA256（本地计算） |
+|---|---|---|
+| `LIEF-1.0.0.tar.gz` | 20,009,137 | `2CF412695FF739D82E129DB441E5C2025F3BB4873A3D3A1D3DD4CF300B682ABD`（与上方 LIEF 行一致） |
+| `src\third-party\Catch2-3.12.0.zip` | 1,719,426 | `E1E1592DBC971D9196B379AEF1882F7D427CEAF0ECF6CAE40B575D580DD83648` |
+| `src\third-party\expected-1.3.1.zip` | 31,393 | `68BBFD81A6D312C4518B5A1831F465FA03811355AF9AA9C7403348545D1D2A56` |
+| `src\third-party\frozen-61dce5a.zip` | 220,895 | `C94BA33D5369749E8D8BA12FB87D60DE02DDAC981051383A8D321968ABB6A314` |
+| `src\third-party\json-3.12.0.zip` | 137,984 | `6A2249E5D61C2A8351ABFAC218E08E9A43426DDDB493950D30F3B8ACFBBC648D` |
+| `src\third-party\mbedtls-4.0.0.r0.gec4044008d.zip` | 4,622,302 | `01AEC4471547DEC5308853FF0D797611A68A521A10496898B626035DFDC07183` |
+| `src\third-party\Melkor_ELF_Fuzzer-ac2495b.zip` | 55,251 | `8CCCC4CA5E05E305215CC74761413746B660B76F5869A563F52CEC1F23D79F2E` |
+| `src\third-party\nanobind-2.13.0.r18.g4db9ed3f.zip` | 1,174,108 | `E5A4617F3D0DF623C84CDC7D56361CCC61E73D83029A1E006A82E283CAF57C01` |
+| `src\third-party\spdlog-1.17.0.zip` | 364,388 | `B11912A82D149792FEF33FABD0503B13D54AEAC25C1464755461D4108EA71FC2` |
+| `src\third-party\tcb-span-b70b0ff.zip` | 3,835 | `F3D47ED83507FCE94245A9F3CF97BC433CD1116F94D11AC0DCA1A6F53BBEB239` |
+| `src\third-party\utfcpp-4.0.9.zip` | 51,008 | `73802895D0CF7B000CDF8E6EE5D69B963A829D4EA419562AFD8F190ADEF87D5F` |
+
+- 尚未查询上游是否为这 10 个 zip 记录哈希或摘要。以上只是本地计算值，用于今后比对，不是已核实的上游校验值。
+- Capstone 5.0.9 源码包的哈希见上方 Capstone 行（与上游 `.sha256` 文件一致）。
+
+### 许可证文件（N4，`deploy.ps1` 把它们复制到 `dist\licenses\`）
+
+| 文件（相对 `tools\`） | 字节 | SHA256（本地计算） |
+|---|---|---|
+| `LIEF-1.0.0\src\LICENSE`（Apache License 2.0） | 11,381 | `998DC6A9D251B4D9D4274D8A7E121FE20C33B1DFD4300BCA276E87DA23DC582E` |
+| `Capstone-5.0.9\src\LICENSE.TXT`（Capstone，BSD） | 1,687 | `65E9ED46A59976EDA8F5BD1EA79A680DEA38DD299C760BC9A8D87A764EF5029B` |
+| `Capstone-5.0.9\src\LICENSE_LLVM.TXT`（LLVM 部分的许可证） | 3,331 | `DFDCA2D7FDBABFD937F9DC41B7F61647B0E6CB1F9EE767ECB4520F979EBE91DA` |
+
+## MinGW 本地哈希（2026-12-30；只计算本机文件，未联网）
+
+说明：下表是 WinGet 安装目录中的文件（`<WinGet 包目录>\mingw64\` 下的文件），不是 WinLibs 压缩包。压缩包不在本机，它的哈希尚未记录（见本节末）。
+
+| 文件（相对 `mingw64\`） | 字节 | SHA256（本地计算） |
+|---|---|---|
+| `bin\gcc.exe` | 2,407,950 | `7E7ED95E0333C76AFA593CBB732A4F22C37A9420B091A66B0EBB27077BF3A9B4` |
+| `bin\g++.exe` | 2,411,534 | `9C2577EACB115C305D7A1A0B10AA0B16D0B7B697824E151D190C62B21DD2EB8C` |
+| `bin\ld.exe` | 1,823,758 | `10F5A42BF947F20CD635920F82B8DBD57472B0CFCF9B43B26CE34FEC8585311E` |
+| `bin\as.exe` | 1,865,742 | `893A5CE7DFA429784DFA074E5E708B0B4BF903CACE736C7FFCE7BF4296B66D54` |
+| `bin\ar.exe` | 1,195,534 | `0EBAD98097B358E748D63D4F6D5D9BC2CC32E34648920158DF76378BC759F322` |
+| `bin\libstdc++-6.dll` | 2,597,845 | `538F48A3FE22186E144934AB2EE96645C2A87A56373ABFD2C8BEC122318FE598` |
+| `bin\libgcc_s_seh-1.dll` | 929,969 | `817EAFCCBB104D1A14FA9E4B894927514C8C502EE80AA1427F57872E55EFDCA8` |
+| `bin\libwinpthread-1.dll` | 72,171 | `2512E8E9CEECD1C47D894A3CD38B895E1F40F3D42D0CCEBC2A1521EE2FE496A9` |
+| `libexec\gcc\x86_64-w64-mingw32\16.2.0\cc1.exe` | 38,396,942 | `F44B800BED609E324EBABE03F3E92EE47BE6787AB02340D02A24CA2E4098F012` |
+| `libexec\gcc\x86_64-w64-mingw32\16.2.0\cc1plus.exe` | 40,913,422 | `D12FAAAB93861A1692BB9C65539E60F109A127B901159D6D3586383608CAEFCD` |
+| `libexec\gcc\x86_64-w64-mingw32\16.2.0\collect2.exe` | 1,350,158 | `E868C086629A01E6D290116F894482BAD671EFEBD453550FBE61A1AE121CEE4E` |
+| `libexec\gcc\x86_64-w64-mingw32\16.2.0\libgcc_s_seh-1.dll` | 929,969 | `817EAFCCBB104D1A14FA9E4B894927514C8C502EE80AA1427F57872E55EFDCA8`（与 `bin` 的同名文件一致） |
+| `libexec\gcc\x86_64-w64-mingw32\16.2.0\libwinpthread-1.dll` | 72,171 | `8A89CA788BEE08F5D2EBE8706BD9E0F752AA9FFB4801789641581966A2116E83` |
+
+- `bin\libwinpthread-1.dll` 与 `libexec` 下的同名文件大小相同（72,171 字节），哈希不同。原因未查明，两个文件都来自同一个 WinLibs 包。
+- 压缩包（WinLibs POSIX UCRT 16.2.0）的 SHA256：**未记录**。需要联网下载，或从 winget 清单取得 `InstallerSha256` 后再核对。这一步需要联网，等待用户决定。
 
 ## dnlib 获取方式（无 nuget/dotnet 时）
 

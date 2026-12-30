@@ -5,28 +5,50 @@
 #
 #   Group B0  the builder runs and exits 0 (spec 3.1).
 #   Group P   checks on the package and on the builder's work folder (spec 6):
-#     P1  ListDemo is an ELF file
+#     P1  the app (-AppName) is an ELF file
 #     P2  no Windows native library: no runtimes\win* file and no PE file without a CLI header
 #     P3  libSkiaSharp.so is present, there is at least one .so, and every .so is ELF
 #     P4  bs.exe report checks n1, n2, n4-n8 are PASS (the same list as group DV in test_module_2b_dir.ps1);
-#         ListDemo.dll differs from the publish folder
+#         <AppName>.dll differs from the publish folder
 #     P5  every file bs.exe did not protect (report "included") is byte-identical to the publish folder (n7);
 #         no .pdb in the package
 #     P6  WSL2 UI test (ui_test.ps1 -LinuxExe): the plain publish and the package each exit 0.
 #         Moves the mouse: NOT RUN without -RunUi.
 #     P7  framework-dependent (L1): no System.Private.CoreLib.dll and no libcoreclr.so in the package
 #     P8  INSTALL_LINUX.txt names .NET 8, libicu, the five X11 libraries and chmod +x (L2, L3)
-#     P9  ListDemo.runtimeconfig.json does not turn on System.Globalization.Invariant (L3)
+#     P9  <AppName>.runtimeconfig.json does not turn on System.Globalization.Invariant (L3)
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File test_linux_package.ps1 [-ObfuscarDll <path>\GlobalTools.dll] [-SyslibsDir <dir>] [-RunUi] [-KeepWork]
+#                                      [-ProjectPath <csproj>] [-AppName <name>] [-ProtectExclude "<patterns>"] [-ExpectedItems <n>]
+#                                      [-ButtonX <px>] [-ButtonY <px>] [-UiOutDir <dir>]
 #   (or set BS_OBFUSCAR_DLL; default -ObfuscarDll: dist\obfuscar\GlobalTools.dll;
-#    default -SyslibsDir: tests\dotnet8_avalonia\out\linux\syslibs)
+#    default -SyslibsDir: tests\dotnet8_avalonia\out\linux\syslibs;
+#    defaults = the ListDemo test app: -ProjectPath tests\dotnet8_avalonia\ListDemo\ListDemo.csproj, -AppName ListDemo,
+#    -ExpectedItems 10000, -ButtonX 95, -ButtonY 87, -UiOutDir tests\dotnet8_avalonia\out\linux_package_ui;
+#    -ProtectExclude has no default. Another app passes its own values, e.g. an Avalonia app:
+#    -ProjectPath <folder>\MyApp.csproj -AppName MyApp -ProtectExclude "Avalonia*.dll" -ExpectedItems 1000)
 #
 # Exit codes: 0 = all PASS, no NOT RUN | 1 = at least one FAIL | 2 = prerequisite missing
 #             3 = dist\bs.exe missing (nothing was run) | 4 = no FAIL, but NOT RUN items
 
-param([string]$ObfuscarDll = $env:BS_OBFUSCAR_DLL, [string]$SyslibsDir = "", [switch]$RunUi, [switch]$KeepWork)
+param(
+    [string]$ObfuscarDll = $env:BS_OBFUSCAR_DLL,
+    [string]$SyslibsDir = "",
+    [switch]$RunUi,
+    [switch]$KeepWork,
+    # Defaults = the ListDemo test app. Another Avalonia app passes its own values (see the usage above).
+    [string]$ProjectPath = "",
+    [string]$AppName = "ListDemo",
+    # Patterns separated by ";", passed to bs.exe as --exclude (via build_linux_package.ps1). Empty = none.
+    [string]$ProtectExclude = "",
+    # P6 only: the expected item count, and the click point (physical pixels from the window's top-left, ui_test.ps1).
+    [int]$ExpectedItems = 10000,
+    [int]$ButtonX = 95,
+    [int]$ButtonY = 87,
+    # Screenshots of the P6 UI runs. Empty = tests\dotnet8_avalonia\out\linux_package_ui.
+    [string]$UiOutDir = ""
+)
 
 $ErrorActionPreference = "Stop"
 $here    = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -34,9 +56,12 @@ $repo    = (Resolve-Path (Join-Path $here "..\..")).Path
 $dist    = Join-Path $repo "dist"
 $bsExe   = Join-Path $dist "bs.exe"
 $builder = Join-Path $repo "src\dotnet\linux_package\build_linux_package.ps1"
-$avProj  = Join-Path $repo "tests\dotnet8_avalonia\ListDemo\ListDemo.csproj"
+if (-not $ProjectPath) { $ProjectPath = Join-Path $repo "tests\dotnet8_avalonia\ListDemo\ListDemo.csproj" }
+$ProjectPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProjectPath)
+$avProj = $ProjectPath
 $uiTest  = Join-Path $repo "tests\dotnet8_avalonia\ui_test.ps1"
 $uiOut   = Join-Path $repo "tests\dotnet8_avalonia\out\linux_package_ui"
+if ($UiOutDir) { $uiOut = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UiOutDir) }
 if (-not $ObfuscarDll) { $ObfuscarDll = Join-Path $dist "obfuscar\GlobalTools.dll" }
 if (-not $SyslibsDir)  { $SyslibsDir  = Join-Path $repo "tests\dotnet8_avalonia\out\linux\syslibs" }
 
@@ -68,15 +93,15 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 "work folder: $work"
 
 $Names = [ordered]@{
-    P1 = "ListDemo is an ELF file (7F 45 4C 46)"
+    P1 = "$AppName is an ELF file (7F 45 4C 46)"
     P2 = "no Windows native library: no runtimes\win* file, no PE file without a CLI header"
     P3 = "libSkiaSharp.so present, at least one .so, every .so is ELF"
-    P4 = "bs.exe report checks n1, n2, n4-n8 = PASS; ListDemo.dll differs from the publish folder"
+    P4 = "bs.exe report checks n1, n2, n4-n8 = PASS; $AppName.dll differs from the publish folder"
     P5 = "files bs.exe did not protect are byte-identical to the publish folder (n7); no .pdb in the package"
     P6 = "WSL2 UI test: publish and package both exit 0 (ui_test.ps1 -LinuxExe)"
     P7 = "framework-dependent (L1): no System.Private.CoreLib.dll and no libcoreclr.so"
     P8 = "INSTALL_LINUX.txt names .NET 8, libicu, the five X11 libraries and chmod +x"
-    P9 = "ListDemo.runtimeconfig.json does not turn on System.Globalization.Invariant (L3)"
+    P9 = "$AppName.runtimeconfig.json does not turn on System.Globalization.Invariant (L3)"
 }
 $pkgNote = "no package folder: the builder did not produce it"
 
@@ -170,7 +195,9 @@ function Det([string]$text) {
 if (-not (Test-Path -LiteralPath $builder)) {
     Check "B0" "builder runs and exits 0 (spec 3.1)" $false "missing: $builder"
 } else {
-    $bo = Invoke-Tool "powershell" @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $builder, "-OutDir", $pkg, "-WorkDir", $bwork, "-ObfuscarDll", $ObfuscarDll)
+    $bArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $builder, "-OutDir", $pkg, "-WorkDir", $bwork, "-ObfuscarDll", $ObfuscarDll, "-ProjectPath", $ProjectPath, "-AppName", $AppName)
+    if ($ProtectExclude) { $bArgs += @("-ProtectExclude", $ProtectExclude) }
+    $bo = Invoke-Tool "powershell" $bArgs
     Check "B0" "builder runs and exits 0 (spec 3.1)" ($bo.Code -eq 0) "exit=$($bo.Code)"
     if ($bo.Code -ne 0) {
         "      builder output (last 30 lines):"
@@ -187,7 +214,7 @@ $pkgAll = @()
 if ($havePkg) { $pkgAll = @(Get-ChildItem -LiteralPath $pkg -Recurse -File) }
 
 # P1: main program is ELF
-$main = Join-Path $pkg "ListDemo"
+$main = Join-Path $pkg $AppName
 $p1ok = $havePkg -and (Test-Path -LiteralPath $main -PathType Leaf) -and (Test-Elf $main)
 Check "P1" $Names.P1 $p1ok (Det "")
 
@@ -218,8 +245,8 @@ foreach ($id in @("n1", "n2", "n4", "n5", "n6", "n7", "n8")) {
     $st = Get-ReportStatus $rep $id
     Check "P4" ("bs.exe report " + $id + " = PASS") ($st -eq "PASS") "status=$st"
 }
-$p4dll = Test-DiffFile (Join-Path $pkg "ListDemo.dll") (Join-Path $pubDir "ListDemo.dll")
-Check "P4" "ListDemo.dll bytes differ from the publish folder (protected)" $p4dll (Det "")
+$p4dll = Test-DiffFile (Join-Path $pkg ($AppName + ".dll")) (Join-Path $pubDir ($AppName + ".dll"))
+Check "P4" ($AppName + ".dll bytes differ from the publish folder (protected)") $p4dll (Det "")
 
 # P5: files bs.exe did not protect are byte-identical to the publish folder; no .pdb in the package
 $p5diff = @(); $pdbInPkg = @()
@@ -247,11 +274,11 @@ if (-not $RunUi) {
     New-Item -ItemType Directory -Force -Path $uiOut | Out-Null
     $syslibsWsl = To-WslPath $SyslibsDir
     $linuxEnv = "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 LD_LIBRARY_PATH=$syslibsWsl/usr/lib/x86_64-linux-gnu"
-    $common = @("-LinuxEnv", $linuxEnv, "-ButtonX", "95", "-ButtonY", "87", "-WheelDelayMs", "600", "-OutDir", $uiOut)
+    $common = @("-LinuxEnv", $linuxEnv, "-ButtonX", "$ButtonX", "-ButtonY", "$ButtonY", "-WheelDelayMs", "600", "-OutDir", $uiOut, "-AppName", $AppName, "-ExpectedItems", "$ExpectedItems")
     $ErrorActionPreference = "Continue"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $uiTest -ExePath (Join-Path $pubDir "ListDemo") -LinuxExe ((To-WslPath $pubDir) + "/ListDemo") -Label linux_plain @common
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $uiTest -ExePath (Join-Path $pubDir $AppName) -LinuxExe ((To-WslPath $pubDir) + "/" + $AppName) -Label linux_plain @common
     $plainCode = $LASTEXITCODE
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $uiTest -ExePath (Join-Path $pkg "ListDemo") -LinuxExe ((To-WslPath $pkg) + "/ListDemo") -Label linux_package @common
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $uiTest -ExePath (Join-Path $pkg $AppName) -LinuxExe ((To-WslPath $pkg) + "/" + $AppName) -Label linux_package @common
     $pkgCode = $LASTEXITCODE
     $ErrorActionPreference = "Stop"
     Check "P6" $Names.P6 (($plainCode -eq 0) -and ($pkgCode -eq 0)) "plain exit=$plainCode; package exit=$pkgCode; screenshots: $uiOut"
@@ -275,9 +302,9 @@ $p8ok = $havePkg -and ($missingTok.Count -eq 0)
 Check "P8" $Names.P8 $p8ok (Det ("missing from INSTALL_LINUX.txt: " + ($missingTok -join ", ")))
 
 # P9: runtimeconfig does not turn on invariant globalization
-$rcPath = Join-Path $pkg "ListDemo.runtimeconfig.json"
+$rcPath = Join-Path $pkg ($AppName + ".runtimeconfig.json")
 $p9ok = $false
-$p9detail = "no ListDemo.runtimeconfig.json"
+$p9detail = "no " + $AppName + ".runtimeconfig.json"
 if ($havePkg -and (Test-Path -LiteralPath $rcPath -PathType Leaf)) {
     try {
         $rc = Get-Content -LiteralPath $rcPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -285,7 +312,7 @@ if ($havePkg -and (Test-Path -LiteralPath $rcPath -PathType Leaf)) {
         $p9ok = ($inv -ne $true)
         $p9detail = "System.Globalization.Invariant = $inv"
     } catch {
-        $p9detail = "cannot parse ListDemo.runtimeconfig.json"
+        $p9detail = "cannot parse " + $AppName + ".runtimeconfig.json"
     }
 }
 Check "P9" $Names.P9 ($havePkg -and $p9ok) (Det $p9detail)

@@ -188,7 +188,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 
 ## 12. 已知风险与局限
 
-- **FX 路由无法在本机端到端验证。** ConfuserEx2 1.6.0 CLI 不在本机（1C 的基准也因此未重跑）。本机能测的只有：路由判断、66 与 65 的拒绝、2 的透传（用错误的 `--confuser`）。
+- **FX 路由已用真实 ConfuserEx2 1.6.0 验证**（二进制在 `tools\ConfuserEx-1.6.0\`，2026-12-30 核实；`dist\ConfuserEx-1.6.0\` 也有一份；见下一条）。目标方的 .NET Framework 程序尚未测试。
 - **.NET 8 路由只在 Avalonia 测试程序上验证。** 目标方的 .NET 8 程序尚未收到。
 - **1C 的 `--keep-work` 是空操作**（已核实）。修正属于另一项任务。
 - **1C 的参数错误退出码是 1**，与 1A、1B、2A 的 64 不一致。2B 用 64；1C 未改。

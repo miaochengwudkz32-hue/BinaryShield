@@ -9,6 +9,7 @@
 #   module_4a.exe 与运行文件（module_4a.dll、*.runtimeconfig.json、*.deps.json、BsVm.Runtime.dll、AsmResolver*.dll）  4A 虚拟化（bs protect --vm）用，dotnet build 编译
 #   ConfuserEx-1.6.0\     ConfuserEx2 CLI（先核对 Confuser.CLI.exe / Confuser.Core.dll 的 SHA256）
 #   obfuscar\             Obfuscar 运行文件（仅在给出 -ObfuscarNupkg 时；先核对 nupkg 的 SHA256）
+#   licenses\             LIEF（Apache-2.0）与 Capstone（BSD）的许可证文件，从 tools\ 复制（security_review N4）
 #   deploy-manifest.txt   dist 中每个文件的 SHA256
 #
 # 本脚本不联网、不下载。ConfuserEx2 必须已经在 -ConfuserDir 中（默认 <仓库>\tools\ConfuserEx-1.6.0）。
@@ -94,6 +95,21 @@ foreach ($n in $files4a) { Copy-Item -LiteralPath (Join-Path $dir4a $n) -Destina
 $confDest = Join-Path $OutDir "ConfuserEx-1.6.0"
 if (Test-Path -LiteralPath $confDest) { Remove-Item -LiteralPath $confDest -Recurse -Force }
 Copy-Item -LiteralPath $ConfuserDir -Destination $confDest -Recurse -Force
+
+# --- 3b. 第三方许可证（分发时附带；security_review N4）---
+# LIEF 1.0.0 为 Apache-2.0；Capstone 5.0.9 为 BSD，另附其中 LLVM 部分的许可证（LICENSE_LLVM.TXT）。
+# 注意：本脚本不构建 module_3a，所以 dist 里没有 LIEF 或 Capstone 编译出的代码；这里只附带许可证文本。
+$licDest = Join-Path $OutDir "licenses"
+$licFiles = @(
+    @{ Src = (Join-Path $repo "tools\LIEF-1.0.0\src\LICENSE"); Dst = "LIEF-1.0.0-LICENSE.txt" },
+    @{ Src = (Join-Path $repo "tools\Capstone-5.0.9\src\LICENSE.TXT"); Dst = "Capstone-5.0.9-LICENSE.TXT" },
+    @{ Src = (Join-Path $repo "tools\Capstone-5.0.9\src\LICENSE_LLVM.TXT"); Dst = "Capstone-5.0.9-LICENSE_LLVM.TXT" }
+)
+New-Item -ItemType Directory -Force -Path $licDest | Out-Null
+foreach ($lic in $licFiles) {
+    if (-not (Test-Path -LiteralPath $lic.Src)) { throw ("找不到许可证文件: " + $lic.Src) }
+    Copy-Item -LiteralPath $lic.Src -Destination (Join-Path $licDest $lic.Dst) -Force
+}
 
 # --- 4. Obfuscar（可选）：只取 tools/net8.0/any 下的文件 ---
 $obfDest = Join-Path $OutDir "obfuscar"
