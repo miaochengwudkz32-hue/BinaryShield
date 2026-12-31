@@ -1,4 +1,4 @@
-# Linux 交付打包 — spec（STEP 1，已确认）
+# Linux 交付打包 — spec（已确认）
 
 **状态：完成（2026-12-22）。** 构建脚本 `build_linux_package.ps1` 和安装说明模板已写（细节见 §3.2）。**基准 17 项检查 0 FAIL、0 NOT RUN（`-RunUi`，2026-12-22）**：P6 在解锁桌面上通过，plain 与 package 各 10/10，鼠标输入只落在 ListDemo 上。自审未发现需要修改的问题。DeepSeek 审过一次摘录（回复"没有发现真实缺陷"）；Claude 审查暂不做。P6 扩展（`ui_test.ps1` 的 `-AppName`，以及 `-ProtectExclude` 等参数）于 2026-12-30 通过 UI 测试。
 **名称**：linux_package（未编号，L4 已确认）。**位置**：`src/dotnet/linux_package/`（L4 已确认）。
@@ -27,7 +27,7 @@ CLAUDE.md 的 Linux 计划第 c 步（"构建 Linux 测试包：Linux 原生库�
 - `INSTALL_LINUX.txt`：安装说明（.NET 8 运行时、libicu、X11 库的名字、`chmod +x`）；
 - 一份核对报告，列出每个原生库的文件格式和来源。
 
-### 3.1 命令行（STEP 2 为基准暂定，STEP 4 前可以改）
+### 3.1 命令行（基准暂定，实现前可以改）
 
 ```
 powershell -ExecutionPolicy Bypass -File src\dotnet\linux_package\build_linux_package.ps1 -OutDir <包目录> -WorkDir <工作目录> -ObfuscarDll <GlobalTools.dll>
@@ -39,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File src\dotnet\linux_package\build_linux_pa
 - bs.exe 用 `dist\bs.exe`，并传 `--bin-dir dist`。
 - 退出码：见 §3.2。
 
-### 3.2 STEP 4 实现细节（2026-12-22）
+### 3.2 实现细节（2026-12-22）
 
 - **文件**：`build_linux_package.ps1`（构建脚本）、`INSTALL_LINUX.template.txt`（安装说明模板，UTF-8）。脚本只用 ASCII，因为 Windows PowerShell 5.1 按系统编码读取无 BOM 的 .ps1，中文会乱码。
 - **额外参数**：`-ProjectPath`（默认 `tests\dotnet8_avalonia\ListDemo\ListDemo.csproj`）、`-BinDir`（默认 `dist`，含 bs.exe 和它的工具）、`-AppName`（默认 `ListDemo`）、`-CleanWork`。
@@ -70,7 +70,7 @@ powershell -ExecutionPolicy Bypass -File src\dotnet\linux_package\build_linux_pa
 - **L3 全球化：目标方的 Linux 安装 libicu。** invariant 模式（`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`）只用于没有 libicu 的测试机，并在说明中写明。P9 保证包本身不开启 invariant。
 - **L4 模块名和位置：** 暂定 `linux_package`，位置 `src/dotnet/linux_package/`，不占模块编号。它只负责打包，保护仍由 bs.exe 完成。
 
-## 6. 核对项（STEP 2 基准：`tests/benchmarks/test_linux_package.ps1`）
+## 6. 核对项（基准：`tests/benchmarks/test_linux_package.ps1`）
 
 | 编号 | 检查内容 |
 |---|---|
@@ -105,9 +105,9 @@ P1–P9 都由脚本判定，不靠人工看。没有包时（B0 失败），每
 - 不保护 ELF 原生库（那是 3B，另起模块）。
 - 不打包 X11 系统库（见 L2）。
 
-## 9. STEP 1 确认记录
+## 9. 确认记录
 
 1. L1–L4：按推荐确认（2026-12-22）。
 2. 模块名和位置（L4）：按推荐确认。
-3. §3.1 的命令行、`build_linux_package.ps1`、`INSTALL_LINUX.txt` 这些名字是 STEP 2 为基准暂定的，STEP 4 前可以改。
-4. 目标方完整运行目录（CLAUDE.md 的 W4）不是 STEP 2 的前提：基准先用测试程序。但目标程序的验收依赖它，仍待办。
+3. §3.1 的命令行、`build_linux_package.ps1`、`INSTALL_LINUX.txt` 这些名字是基准暂定的，实现前可以改。
+4. 目标方完整运行目录（CLAUDE.md 的 W4）不是基准的前提：基准先用测试程序。但目标程序的验收依赖它，仍待办。

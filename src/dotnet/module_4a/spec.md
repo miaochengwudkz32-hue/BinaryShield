@@ -362,7 +362,7 @@ ret
 
 ## 14. STEP 3 验证结果（2026-12-20）
 
-研究代码在 scratchpad（`asmres_probe`，不在仓库）。AsmResolver 版本 6.1.0（NuGet，MIT）。
+研究代码（`asmres_probe`）不在本仓库中。AsmResolver 版本 6.1.0（NuGet，MIT）。
 
 ### 14.1 AsmResolver 在 .NET 8 程序集上（已测）
 
