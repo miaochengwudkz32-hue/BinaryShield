@@ -190,6 +190,8 @@ module_4a.exe <输入程序集> <vm.json> <输出目录> [--report-only]
 | `PREFIX` 前缀 | `no.`（排除）；`tail.`（忽略，见第 12 节）；`unaligned.`、`volatile.`（按普通指令处理） | — |
 | `ARGS` | `arglist`、变参 | 不支持。 |
 | `EH` 异常过滤器 | `catch ... when` 的 filter 块；`fault` 处理程序 | 第一版不支持（STEP 2 增补）。C# 只为 `catch when` 生成 filter。夹具 `Fixture.Excluded.EhFilter` 覆盖 filter（原因码 EH）；`fault` 没有 C# 写法，未测（第 12 节）。 |
+| `CGEN` 编译器生成 | 类型或其外层类型带 `CompilerGeneratedAttribute` 的所有方法（C# 编译器生成的 `<>c` 闭包、显示类、状态机等） | 不是用户写的代码（2026-12-30 增补，见第 15.8 节）。Obfuscar 改名后该属性仍保留，保护后的程序也能识别。 |
+| `XAML` XAML 生成 | 方法体引用 `CompiledAvaloniaXaml.*` 或 `Avalonia.Markup.Xaml.XamlIl.Runtime.*` 的类型或成员（例如 `!XamlIlPopulate`、`!XamlIlPopulateTrampoline`），以及嵌套在这类 XAML 类中的类型的方法（例如 `DynamicSetters_N`） | XAML 编译器在构建时生成，不是用户写的代码（2026-12-30 增补，见第 15.8 节）。这两个命名空间不被 Obfuscar 改名（SkipNamespace 规则）。字段引用不检查（已知限制）。 |
 
 实例构造函数 `.ctor` 第一版允许，由 STEP 2 的测试确认。
 
@@ -419,7 +421,7 @@ ret
 - **名字引用的检查**：运行时按名字与参数个数（泛型参数个数）确认引用，不比较完整签名。这是有意的简化，依据是 token 已在改写时确定，名字检查只用于发现损坏。
 
 ### 15.2 原因码与 IL 映射
-- 新增原因码 `OP`（不支持的操作码）与 `STACK`（栈深不一致）；`PREFIX` 用于 `no.` 前缀。优先级：NATIVE > CCTOR > GEN > ARGS > ASYNC > ITER > ADDR > PTR > EH > VT > PREFIX > OP > STACK。
+- 新增原因码 `OP`（不支持的操作码）与 `STACK`（栈深不一致）；`PREFIX` 用于 `no.` 前缀。优先级：NATIVE > CCTOR > GEN > ARGS > ASYNC > ITER > ADDR > PTR > EH > VT > PREFIX > OP > STACK > CGEN > XAML（2026-12-30 增补，两者最低）。
 - `ldftn` / `ldvirtftn` 只在委托构造模式下允许（紧跟 `newobj`，构造函数为 `(object, native int)`），否则 PTR。
 - `unbox T; ldobj T` 合并为 `unbox.any T`。`tail.`、`unaligned.`、`volatile.`、`readonly.` 前缀丢弃，并把跳转索引映射到下一条指令。
 - `conv.r.un` 是无符号转换，不是 `.un` 后缀；`conv.ovf.X.un` 才有后缀（STEP 4 基准 G0 时发现的错误，已修）。
@@ -462,3 +464,19 @@ ret
 - **基准**：`Fixture.Dispatch`（`GenericVirtual`：类覆盖与继承的基类实现；`GenericInterface`：接口方法）；golden 行 `dispatch-virtual: 25`、`dispatch-interface: 28`；I06（两个方法被改写）、I07（protected 输出与 plain 相同）。修复前 I07 失败，修复后通过。
 - **其它自审修改**（已按 DeepSeek 摘录与自审逐条核对，多数意见不成立）：异常分发按 CLR 两遍顺序（`runtime/Interp.cs`，`Handle`）；D13 窄规则增加地址类型检查，窗口 (i, call] 内不得有分支目标或 try/handler 边界（`Narrow.cs`）；两遍法引用表按对象身份去重（`Encode.cs`）；Verify 检查每个引用的 token 在输出中可解析，且种类、名字、泛型参数个数一致（`Verify.cs`）；输入已含 `BsVmRefs` 类型或 `BsVm.Blobs.bin` 资源时拒绝（退出码 65，`Program.cs`）。
 - **未覆盖**：输入保留名拒绝、D13 的类型与窗口检查没有专门的基准用例（只有正例 I01–I03 与负例 I04–I05 间接覆盖）。Claude Opus 5.5 的交叉审查未做。
+
+### 15.8 生成代码的候选过滤（2026-12-30）
+
+- **问题**：ComplexDemo 的候选名单中，XAML 编译器生成的 7 个成员（`!XamlIlPopulate`、`!XamlIlPopulateTrampoline`、`DynamicSetter_1`）和 C# 编译器生成的 `<>c` 闭包方法都被列为 eligible。保护后 Obfuscar 会改名，2B 的名字规则（`<`、`{`、反引号）识别不了它们，所以过滤放在 4A 的静态检查里。
+- **新增原因码**（优先级见第 15.2 节）：
+  - `CGEN`：类型或其外层类型带 `CompilerGeneratedAttribute`。改名后该属性仍保留（在旧的保护版上核实过：改名后的类型仍带该属性）。
+  - `XAML`：方法体引用 `CompiledAvaloniaXaml.*` 或 `Avalonia.Markup.Xaml.XamlIl.Runtime.*` 的类型或成员；或方法所在类型嵌套在一个 XAML 类中。`XamlClassNames` 先扫描整个模块，找出方法体用到 XAML 运行时的类型。这两个命名空间不被改名（SkipNamespace 规则），所以保护后仍能识别。
+- **白名单**：改写模式下，白名单选中的 `CGEN` 或 `XAML` 方法被拒绝：退出码 65，标准错误输出 `(CGEN)` 或 `(XAML)`，不写任何文件。这是行为变化：之前这类方法可以被改写（基准 X02）。
+- **2B**：`bs vm-candidates` 的代码不改。它只保留 4A 报告为 eligible 的方法，所以这些成员自动不列入。2B 的名字规则不变。
+- **已知限制**：
+  1. 嵌套在 XAML 类中的用户类型，其方法也被排除。这是偏保守的误排除，这些方法因此不被虚拟化。
+  2. `XAML` 只检查方法体中的类型与成员引用，不检查字段。只访问 XAML 运行时字段的方法不会被识别。
+  3. 其它生成器（源生成器、带 `GeneratedCodeAttribute` 的代码）不在本次范围内。
+  4. 只在 ComplexDemo（Avalonia 11.0.10，.NET 8）上测过；目标程序未收到。
+- **基准**：`test_module_4a.ps1` 的 X01、X02；`test_module_2b_vm.ps1` 的 CV6、CV7（2B 规格第 18.9 节）。
+- **基准结果（2026-12-30）**：`test_module_4a.ps1 -RunUi`：PASS 56、FAIL 0、NOT RUN 1（F03，目标程序未收到）、INFO 2，退出码 3（只因 F03）。X01、X02、D01–D04、G0.06–G0.08、F01、A18 通过（X01 的名字比较改为区分大小写后重跑，结果相同）。2B VM 第二次运行（CV3、CV6 的名字比较也改为区分大小写）：V 13/13、CV 7/7、XV 3/3。

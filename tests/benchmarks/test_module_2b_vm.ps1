@@ -28,6 +28,8 @@
 #             CV5 nested types: vm-candidates lists NestedLib.Holder+Inner::Twice (exit 0); nothing under the Avalonia
 #                 namespace (nested Avalonia.Fake.Shell/Hidden) is listed; 4A accepts the 1A spelling NestedLib.Holder/Inner
 #                 (the last two must not create --out)
+#             CV6 and CV7 (2026-12-30): in the protected ComplexDemo, the 7 rows with reason XAML and the CGEN rows are not listed
+#                 (XAML: members of Avalonia's XAML compiler; CGEN: types marked CompilerGenerated; the reasons come from 4A)
 #
 # Every bs run has a watchdog: 60 s (V7: 180 s). A run still alive then is killed with its tree and its check fails.
 # The work folder is printed at the start and kept at the end, as in test_module_2b.ps1.
@@ -304,7 +306,7 @@ $repRows = @()
 if ($null -ne $candRep -and $null -ne $candRep.methods) { $repRows = @($candRep.methods) }
 $notEligible = @()
 foreach ($c in $candList) {
-    $rows = @($repRows | Where-Object { (([string]$_.type) -eq ([string]$c.type)) -and (([string]$_.method) -eq ([string]$c.method)) })
+    $rows = @($repRows | Where-Object { (([string]$_.type) -ceq ([string]$c.type)) -and (([string]$_.method) -ceq ([string]$c.method)) })
     $allOk = ($rows.Count -gt 0) -and (@($rows | Where-Object { ([string]$_.status) -ne "eligible" }).Count -eq 0)
     if (-not $allOk) { $notEligible += ([string]$c.type + "::" + [string]$c.method) }
 }
@@ -363,6 +365,42 @@ if ($null -ne $slashRepObj -and $null -ne $slashRepObj.methods) { $slashRows = @
 $slashEligible = @($slashRows | Where-Object { (([string]$_.type) -eq "NestedLib.Holder+Inner") -and (([string]$_.method) -eq "Twice") -and (([string]$_.status) -eq "eligible") }).Count -eq 1
 $cv5Ok = ($rC5.Code -eq 0) -and $hasInner -and ($avaloniaEntries -eq 0) -and ($rSlash.Code -eq 0) -and $slashEligible
 Check "CV" "CV5 nested types: vm-candidates lists NestedLib.Holder+Inner::Twice (exit 0), no Avalonia.Fake entry; 4A accepts NestedLib.Holder/Inner (report-only exit 0, row eligible)" $cv5Ok ("candidates " + $nestList.Count + ", Avalonia entries " + $avaloniaEntries + ", 4A slash exit " + $rSlash.Code + ", eligible row " + $slashEligible)
+
+# ---------- CV6 and CV7: members with reason XAML (Avalonia's XAML compiler) and CGEN (CompilerGenerated types) ----------
+# The candidate list is built from the protected DLL, where Obfuscar has renamed these members, so the check
+# uses the 4A reasons, not the names (names compare with -ceq: Obfuscar renames A and a apart). Expected: 7 XAML rows (3 populate, 3 trampoline, 1 DynamicSetters member),
+# at least one CGEN row, and no row with either reason listed in vm-candidates.json.
+# Needs tests\dotnet8_complex\ComplexDemo built (run_test.ps1); otherwise NOT RUN.
+$cdPlain6 = Join-Path $repo "tests\dotnet8_complex\ComplexDemo\bin\Release\net8.0\ComplexDemo.dll"
+$cv6Protect = Join-Path $runs "cv6_protect"
+$cv6Cand = Join-Path $runs "cv6_cand"
+function Test-Listed($cands, $row) {
+    foreach ($c in $cands) {
+        if (([string]$c.type) -ceq ([string]$row.type) -and ([string]$c.method) -ceq ([string]$row.method)) { return $true }
+    }
+    return $false
+}
+if (-not (Test-Path -LiteralPath $cdPlain6)) {
+    NotRun "CV" "CV6 XAML rows (7) are not listed in vm-candidates (protected ComplexDemo)" "ComplexDemo plain build missing (run tests\dotnet8_complex\run_test.ps1 first)"
+    NotRun "CV" "CV7 CGEN rows exist and are not listed in vm-candidates (protected ComplexDemo)" "ComplexDemo plain build missing"
+} else {
+    $rCv6p = Invoke-Bounded $bs @("protect", $cdPlain6, "--out", $cv6Protect, "--bin-dir", $bin, "--obfuscar", $ObfuscarDll) 900000
+    $rCv6c = Invoke-Bounded $bs @("vm-candidates", (Join-Path $cv6Protect "protected\ComplexDemo.dll"), "--out", $cv6Cand, "--bin-dir", $bin) 120000
+    $cv6Rep = Read-JsonFile (Join-Path $cv6Cand "vm-candidates-report.json")
+    $cv6List = Read-JsonFile (Join-Path $cv6Cand "vm-candidates.json")
+    $cv6Rows = @()
+    if ($null -ne $cv6Rep -and $null -ne $cv6Rep.methods) { $cv6Rows = @($cv6Rep.methods) }
+    $cv6Cands = @()
+    if ($null -ne $cv6List -and $null -ne $cv6List.methods) { $cv6Cands = @($cv6List.methods) }
+    $xamlRows = @($cv6Rows | Where-Object { ([string]$_.reason) -eq "XAML" })
+    $cgenRows = @($cv6Rows | Where-Object { ([string]$_.reason) -eq "CGEN" })
+    $xamlListed = @($xamlRows | Where-Object { Test-Listed $cv6Cands $_ }).Count
+    $cgenListed = @($cgenRows | Where-Object { Test-Listed $cv6Cands $_ }).Count
+    $cv6Ok = ($rCv6p.Code -eq 0) -and ($rCv6c.Code -eq 0) -and ($cv6Cands.Count -gt 0) -and ($xamlRows.Count -eq 7) -and ($xamlListed -eq 0)
+    Check "CV" "CV6 protected ComplexDemo: 7 rows with reason XAML, none listed in vm-candidates.json" $cv6Ok ("protect exit " + $rCv6p.Code + ", candidates exit " + $rCv6c.Code + ", XAML rows " + $xamlRows.Count + ", listed " + $xamlListed + ", candidates " + $cv6Cands.Count)
+    $cv7Ok = ($rCv6c.Code -eq 0) -and ($cgenRows.Count -ge 1) -and ($cgenListed -eq 0)
+    Check "CV" "CV7 protected ComplexDemo: CGEN rows exist (renamed compiler-generated types) and none is listed" $cv7Ok ("CGEN rows " + $cgenRows.Count + ", listed " + $cgenListed)
+}
 
 # ---------- protect with --vm: V6, V8, V9 (success path) ----------
 $vmFile = $candFile1

@@ -64,7 +64,7 @@ namespace BsVm.Rewriter
         // Priority when several reasons apply to one method (module_4a/spec.md section 15.2).
         private static readonly string[] Priority =
         {
-            "NATIVE", "CCTOR", "GEN", "ARGS", "ASYNC", "ITER", "ADDR", "PTR", "EH", "VT", "PREFIX", "OP", "STACK",
+            "NATIVE", "CCTOR", "GEN", "ARGS", "ASYNC", "ITER", "ADDR", "PTR", "EH", "VT", "PREFIX", "OP", "STACK", "CGEN", "XAML",
         };
 
         public static string PickReason(IEnumerable<string> found)
@@ -78,7 +78,7 @@ namespace BsVm.Rewriter
         }
 
         /// Reasons that can be read from the method's metadata and instructions without translating it.
-        public static string StaticReason(MethodDefinition m)
+        public static string StaticReason(MethodDefinition m, ISet<string> xamlClasses)
         {
             List<string> found = new List<string>();
             CilMethodBody body = m.CilMethodBody;
@@ -93,7 +93,10 @@ namespace BsVm.Rewriter
             if (HasAttr(m.CustomAttributes, "AsyncStateMachineAttribute") || Implements(m.DeclaringType, "System.Runtime.CompilerServices.IAsyncStateMachine")) found.Add("ASYNC");
             if (HasAttr(m.CustomAttributes, "IteratorStateMachineAttribute")) found.Add("ITER");
             if (m.Signature.ReturnType is ByReferenceTypeSignature || m.Signature.ParameterTypes.Any(p => p is ByReferenceTypeSignature)) found.Add("ADDR");
+            // Generated code is not what the user wrote (spec 7, reasons CGEN and XAML; 2026-12-30).
+            if (IsCompilerGeneratedType(m.DeclaringType)) found.Add("CGEN");
             if (body == null) return PickReason(found);
+            if (UsesXamlRuntime(body) || InXamlClass(m.DeclaringType, xamlClasses)) found.Add("XAML");
 
             foreach (CilExceptionHandler h in body.ExceptionHandlers)
             {
@@ -590,6 +593,77 @@ namespace BsVm.Rewriter
                 if (a.Constructor == null || a.Constructor.DeclaringType == null) continue;
                 string full = a.Constructor.DeclaringType.FullName;
                 if (full == name || full.EndsWith("." + name, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        // ----- generated members (spec 7, reasons CGEN and XAML; 2026-12-30) -----
+
+        /// Namespaces of Avalonia's XAML runtime and of the XAML compiler's output. Obfuscar does not rename
+        /// types in these namespaces (SkipNamespace rule), so their names survive protection.
+        private static readonly string[] XamlRuntimePrefixes = { "CompiledAvaloniaXaml.", "Avalonia.Markup.Xaml.XamlIl.Runtime." };
+
+        /// True if a method body calls or refers to a member or type of the XAML runtime (fields are not checked).
+        private static bool UsesXamlRuntime(CilMethodBody body)
+        {
+            foreach (CilInstruction ins in body.Instructions)
+            {
+                string tn = OperandTypeName(ins.Operand);
+                if (tn == null) continue;
+                foreach (string p in XamlRuntimePrefixes)
+                {
+                    if (tn.StartsWith(p, StringComparison.Ordinal)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// Full name of the type an operand refers to: the declaring type of a method, or the type itself.
+        private static string OperandTypeName(object op)
+        {
+            IMethodDescriptor md = op as IMethodDescriptor;
+            if (md != null) return md.DeclaringType == null ? null : md.DeclaringType.FullName;
+            ITypeDefOrRef td = op as ITypeDefOrRef;
+            return td == null ? null : td.FullName;
+        }
+
+        /// True if the type or an enclosing type carries CompilerGeneratedAttribute (C# compiler output such as
+        /// <>c closures, display classes and state machines). The attribute survives Obfuscar's renaming.
+        private static bool IsCompilerGeneratedType(TypeDefinition t)
+        {
+            for (TypeDefinition x = t; x != null; x = x.DeclaringType)
+            {
+                if (HasAttr(x.CustomAttributes, "CompilerGeneratedAttribute")) return true;
+            }
+            return false;
+        }
+
+        /// Full names of the types whose methods use the XAML runtime: the view and application classes that the
+        /// XAML compiler adds members to (populate methods).
+        public static HashSet<string> XamlClassNames(ModuleDefinition mod)
+        {
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (TypeDefinition t in mod.GetAllTypes())
+            {
+                foreach (MethodDefinition m in t.Methods)
+                {
+                    if (m.CilMethodBody != null && UsesXamlRuntime(m.CilMethodBody))
+                    {
+                        names.Add(t.FullName);
+                        break;
+                    }
+                }
+            }
+            return names;
+        }
+
+        /// True if the type is nested (at any depth) in one of the XAML classes. The XAML compiler puts its helper
+        /// types there (DynamicSetters_N), and those helpers do not refer to the XAML runtime themselves.
+        private static bool InXamlClass(TypeDefinition t, ISet<string> xamlClasses)
+        {
+            for (TypeDefinition x = t.DeclaringType; x != null; x = x.DeclaringType)
+            {
+                if (xamlClasses.Contains(x.FullName)) return true;
             }
             return false;
         }

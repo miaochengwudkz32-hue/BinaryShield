@@ -1112,7 +1112,7 @@ namespace BinaryShield.Module2B
                 if (tfm == null || !tfm.StartsWith(Net8Prefix, StringComparison.Ordinal))
                     throw new Fail(65, "vm-candidates 只支持 .NET 8 程序（目标框架: " + (tfm ?? "未知") + "）。");
 
-                // 规则（18.8）：每个非 Avalonia、非编译器生成、非泛型类型的每个不以 '<' 开头的方法名。
+                // 规则（18.8）：每个非 Avalonia、非泛型类型的每个不以 '<' 开头的方法名。编译器生成与 XAML 成员由 4A 排除（原因码 CGEN、XAML，2026-12-30）。
                 SortedDictionary<string, SortedSet<string>> byType = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
                 foreach (IDictionary t in CollectTypes(root))
                 {

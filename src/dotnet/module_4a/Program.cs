@@ -206,12 +206,14 @@ namespace BsVm.Rewriter
                 }
             }
 
+            HashSet<string> xamlClasses = Compiler.XamlClassNames(mod);
+
             List<ReportRow> rows = new List<ReportRow>();
             List<int> ok = new List<int>();
             int excluded = 0;
             foreach (MethodEntry e in selected)
             {
-                string reason = Compiler.StaticReason(e.Method);
+                string reason = Compiler.StaticReason(e.Method, xamlClasses);
                 if (reason == null)
                 {
                     try

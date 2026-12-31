@@ -536,7 +536,8 @@ bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]
 
 - 输入：.NET 8 托管 DLL，通常是某次 `bs protect` 生成的 `out\protected\<程序>.dll`。名字必须是最终名字。
 - `--out` 必须不存在或为空（否则 64）；由工具创建。
-- 流程：1A 读取清单 → 对每个非 Avalonia（1A 的 `skip` 为假，且嵌套类型的最外层命名空间不是 Avalonia 或 CompiledAvaloniaXaml；嵌套类型的 `skip` 由其最外层类型的命名空间决定（2026-12-23 已修复，见 1A 规格第 11 节））、非编译器生成、非泛型的类型，列出清单中每个不以 `<` 开头的方法名 → 4A `--report-only`（临时目录）→ 只保留状态为 `eligible` 的（类型, 方法）。同名方法只要有一行不合格，整个名字不列入。
+- 流程：1A 读取清单 → 对每个非 Avalonia（1A 的 `skip` 为假，且嵌套类型的最外层命名空间不是 Avalonia 或 CompiledAvaloniaXaml；嵌套类型的 `skip` 由其最外层类型的命名空间决定（2026-12-23 已修复，见 1A 规格第 11 节））、非泛型的类型，列出清单中每个不以 `<` 开头的方法名 → 4A `--report-only`（临时目录）→ 只保留状态为 `eligible` 的（类型, 方法）。同名方法只要有一行不合格，整个名字不列入。
+- 编译器生成的成员（原因码 `CGEN`）与 XAML 编译器生成的成员（原因码 `XAML`）由 4A 排除（4A 规格第 7 节与第 15.8 节，2026-12-30 增补）。本规格原先写为“非编译器生成”，但 2B 只有名字规则，保护后会漏掉。2B 的名字规则（`<`、`{`、反引号、以 `<` 开头的方法）不变。
 - 输出：
   - `vm-candidates.json`：vm.json 格式，只含合格的规则，按类型名与方法名排序。
   - `vm-candidates-report.json`：4A 的报告，包含全部行（不合格的带原因码）。
@@ -566,6 +567,8 @@ bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]
 - V13（2026-12-24）：复核的 1A 返回真正的 -1（`--vm` 路线，`BS_PROXY_MODE=exit-1`）。检查：退出码 3；没有 `out\protected`；`out\work\obfuscar-only\Sample.dll` 存在。
 - XV1–XV3（2026-12-24）：`--vm` 的 4A 无法启动（退出码 75，输出含“无法启动”，`out\protected` 移到 `out\work\obfuscar-only`）；`vm-candidates` 的 1A 无法启动（退出码 75）；`vm-candidates` 的 4A 无法启动（退出码 75）。
 - CV5（2026-12-23 增补）：嵌套类型在候选名单中写成 4A 的形式（`NestedLib.Holder+Inner`，与 4A 报告一致），候选名单列出它（退出码 0）；Avalonia 命名空间（含嵌套类型，例如 `Avalonia.Fake.Shell/Hidden`）的类型不列出；4A 的 `--report-only` 接受 1A 的写法（`NestedLib.Holder/Inner`），该方法为 eligible。
+- CV6（2026-12-30 增补）：`protect` 生成的保护版 ComplexDemo 经 `vm-candidates` 处理后，`vm-candidates-report.json` 中原因码为 `XAML` 的行恰好 7 行（3 个 `!XamlIlPopulate`、3 个 `!XamlIlPopulateTrampoline`、1 个 `DynamicSetter_1`），且这些方法都不在 `vm-candidates.json` 中。需要 `tests\dotnet8_complex\ComplexDemo` 的普通版（先运行 `run_test.ps1`），否则 NOT RUN。
+- CV7（2026-12-30 增补）：同一个保护版中，原因码为 `CGEN` 的行至少 1 行（改名后仍带 `CompilerGeneratedAttribute` 的类型，例如 `<>c` 闭包），且这些方法都不在候选名单中。
 
 ### 18.10 不做的事（v1 范围外）
 

@@ -20,6 +20,7 @@
         metadata heap is reported as INFO (known limit, spec section 12).
     H   Windows Defender scan of the protected output (local only, nothing uploaded).
     I   D13 narrow rule: ToString, GetHashCode, Equals(object) on primitives through an address (spec 15.4).
+    X   XAML-generated and compiler-generated members (reasons XAML and CGEN; 2026-12-30): X01 report-only, X02 refusal.
   Every criterion prints PASS, FAIL, NOT RUN or INFO.
 
   Tool contract (spec section 4, amended 2026-12-20):
@@ -821,6 +822,60 @@ if (-not $toolPresent) {
         }
         $res = Test-Bytes $protDll 'STR_ALPHA_7731' 'utf16'
         if ($res) { Info-Line 'G02' 'UTF-16 copy of the literal remains in the metadata heap (known limit, spec 12)' 'present' } else { Info-Line 'G02' 'UTF-16 copy of the literal remains in the metadata heap (known limit, spec 12)' 'absent' }
+    }
+
+    # ---------- X: XAML-generated and compiler-generated members (spec 7, reasons XAML and CGEN; 2026-12-30) ----------
+    $cdPlainDll = Join-Path $complexBin 'ComplexDemo.dll'
+    if (-not (Test-Path -LiteralPath $cdPlainDll)) {
+        Skip-Check 'X01' 'report-only on ComplexDemo: XAML members -> XAML, compiler-generated -> CGEN, user members eligible' 'ComplexDemo plain build missing (run tests\dotnet8_complex\run_test.ps1 first)'
+        Skip-Check 'X02' 'a whitelisted XAML member is refused in rewrite mode (exit 65, "(XAML)" on stderr, nothing written)' 'ComplexDemo plain build missing'
+    } else {
+        # type, method, expected: XAML / CGEN (excluded with that reason) or eligible (no reason)
+        $xCases = @(
+            @('ComplexDemo.App', '!XamlIlPopulate', 'XAML'),
+            @('ComplexDemo.App', '!XamlIlPopulateTrampoline', 'XAML'),
+            @('ComplexDemo.DetailsWindow', '!XamlIlPopulate', 'XAML'),
+            @('ComplexDemo.DetailsWindow', '!XamlIlPopulateTrampoline', 'XAML'),
+            @('ComplexDemo.MainWindow', '!XamlIlPopulate', 'XAML'),
+            @('ComplexDemo.MainWindow', '!XamlIlPopulateTrampoline', 'XAML'),
+            @('ComplexDemo.MainWindow+DynamicSetters_1', 'DynamicSetter_1', 'XAML'),
+            @('ComplexDemo.Program+<>c', '<Main>b__0_0', 'CGEN'),
+            @('ComplexDemo.MainWindow', 'OnOpened', 'eligible'),
+            @('ComplexDemo.MainWindow', 'InitializeComponent', 'eligible'),
+            @('ComplexDemo.CustomerModel', 'get_Name', 'eligible')
+        )
+        $xSpecs = @($xCases | ForEach-Object { $_[0] + '|' + $_[1] })
+        $xDir = New-Dir (Join-Path $runDir 'xaml_report')
+        $vmX = New-VmFile (Join-Path $runDir 'vm_xaml.json') $xSpecs
+        Invoke-Check 'X01' 'report-only on ComplexDemo: 7 XAML members -> XAML, <>c lambda -> CGEN, user members eligible' {
+            $r = Invoke-Tool @($cdPlainDll, $vmX, $xDir, '--report-only')
+            if ($r.Code -ne 0) { return Bad ('exit ' + $r.Code + ' ' + $r.Err) }
+            $rp = Join-Path $xDir 'vm-report.json'
+            if (-not (Test-Path -LiteralPath $rp)) { return Bad 'no vm-report.json' }
+            $rows = @((Get-Content -Raw -Encoding UTF8 -LiteralPath $rp | ConvertFrom-Json).methods)
+            $problems = @()
+            foreach ($c in $xCases) {
+                $label = $c[0] + '|' + $c[1]
+                $row = @($rows | Where-Object { $_.type -ceq $c[0] -and $_.method -ceq $c[1] })
+                if ($row.Count -ne 1) { $problems += ($label + ' rows ' + $row.Count); continue }
+                if ($c[2] -eq 'eligible') {
+                    if ($row[0].status -ne 'eligible') { $problems += ($label + ' is ' + $row[0].status + '/' + $row[0].reason + ', want eligible') }
+                } elseif ($row[0].status -ne 'excluded' -or $row[0].reason -ne $c[2]) {
+                    $problems += ($label + ' is ' + $row[0].status + '/' + $row[0].reason + ', want excluded/' + $c[2])
+                }
+            }
+            if ($problems.Count -eq 0) { Ok ($xCases.Count.ToString() + ' rows as expected') } else { Bad ($problems -join '; ') }
+        }
+        Invoke-Check 'X02' 'a whitelisted XAML member is refused in rewrite mode: exit 65, "(XAML)" on stderr, no DLL written' {
+            $vmX2 = New-VmFile (Join-Path $runDir 'vm_xaml_refuse.json') @('ComplexDemo.MainWindow|!XamlIlPopulate')
+            $od = New-Dir (Join-Path $runDir 'xaml_refuse')   # 4A exits 73 when the output folder does not exist (spec 4)
+            $r = Invoke-Tool @($cdPlainDll, $vmX2, $od)
+            $problems = @()
+            if ($r.Code -ne 65) { $problems += ('exit ' + $r.Code + ' (want 65)') }
+            if ($r.Err -notmatch '\(XAML\)') { $problems += 'no (XAML) on stderr' }
+            if (Test-Path -LiteralPath (Join-Path $od 'ComplexDemo.dll')) { $problems += 'wrote a DLL' }
+            if ($problems.Count -eq 0) { Ok } else { Bad ($problems -join '; ') }
+        }
     }
 
     # ---------- H: Defender (local) ----------
