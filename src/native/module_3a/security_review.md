@@ -67,8 +67,8 @@
 
 **状态更新（2026-12-30）**
 
-- **N3（供应链哈希）：部分完成。** 以下文件的本地 SHA256 已记入 `dependencies.md`：LIEF 源码包（tar.gz）、`third-party/` 下的 10 个压缩包、许可证文件，以及 MinGW 安装目录中的 13 个文件。这些值只是本机计算，**尚未与上游的官方校验值核对**。MinGW 的 WinLibs 压缩包不在本机，它的哈希**尚未记录**，需要联网下载后计算（待你决定）。`bin` 与 `libexec` 下的 `libwinpthread-1.dll` 大小相同、哈希不同，原因未查。上表 N3 行中的“GitHub 不提供源码包哈希”没有核实，现已撤回。
-- **N4（许可证）：已处理。** `deploy.ps1` 第 3b 步把 LIEF 的 `LICENSE`（Apache-2.0）、Capstone 的 `LICENSE.TXT` 和 `LICENSE_LLVM.TXT` 复制到 `dist\licenses\`，清单中有三个文件的 SHA256。LIEF 源码树没有 NOTICE 文件（已核实：0 个）。`LICENSE_LLVM.TXT` 是我加入的（Capstone 源码树中的 LLVM 许可证），待你确认。当前 dist 不含 LIEF 或 Capstone 的编译产物（`deploy.ps1` 不构建 module_3a），这些许可证文件是为将来的 3A 分发准备的。
+- **N3（供应链哈希）：部分完成。** 以下文件的本地 SHA256 已记入 `dependencies.md`：LIEF 源码包（tar.gz）、`third-party/` 下的 10 个压缩包、许可证文件，以及 MinGW 安装目录中的 13 个文件。这些值只是本机计算，**尚未与上游的官方校验值核对**。MinGW 的 WinLibs 压缩包不在本机，它的哈希**尚未记录**，需要联网下载后计算（2026-12-30 用户决定：先不联网，暂不记录）。`bin` 与 `libexec` 下的 `libwinpthread-1.dll` 大小相同、哈希不同，原因未查。上表 N3 行中的“GitHub 不提供源码包哈希”没有核实，现已撤回。
+- **N4（许可证）：已处理。** `deploy.ps1` 第 3b 步把 LIEF 的 `LICENSE`（Apache-2.0）、Capstone 的 `LICENSE.TXT` 和 `LICENSE_LLVM.TXT` 复制到 `dist\licenses\`，清单中有三个文件的 SHA256。LIEF 源码树没有 NOTICE 文件（已核实：0 个）。`LICENSE_LLVM.TXT` 是我加入的（Capstone 源码树中的 LLVM 许可证），用户决定保留（2026-12-30）。当前 dist 不含 LIEF 或 Capstone 的编译产物（`deploy.ps1` 不构建 module_3a），这些许可证文件是为将来的 3A 分发准备的。
 
 ## 4. 残余风险（接受的前提）
 

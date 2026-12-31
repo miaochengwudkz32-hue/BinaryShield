@@ -86,7 +86,7 @@
 | `libexec\gcc\x86_64-w64-mingw32\16.2.0\libwinpthread-1.dll` | 72,171 | `8A89CA788BEE08F5D2EBE8706BD9E0F752AA9FFB4801789641581966A2116E83` |
 
 - `bin\libwinpthread-1.dll` 与 `libexec` 下的同名文件大小相同（72,171 字节），哈希不同。原因未查明，两个文件都来自同一个 WinLibs 包。
-- 压缩包（WinLibs POSIX UCRT 16.2.0）的 SHA256：**未记录**。需要联网下载，或从 winget 清单取得 `InstallerSha256` 后再核对。这一步需要联网，等待用户决定。
+- 压缩包（WinLibs POSIX UCRT 16.2.0）的 SHA256：**未记录**。需要联网下载，或从 winget 清单取得 `InstallerSha256` 后再核对。2026-12-30 用户决定：先不联网，暂不记录。
 
 ## dnlib 获取方式（无 nuget/dotnet 时）
 

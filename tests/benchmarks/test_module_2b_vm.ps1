@@ -365,7 +365,6 @@ if ($null -ne $slashRepObj -and $null -ne $slashRepObj.methods) { $slashRows = @
 $slashEligible = @($slashRows | Where-Object { (([string]$_.type) -eq "NestedLib.Holder+Inner") -and (([string]$_.method) -eq "Twice") -and (([string]$_.status) -eq "eligible") }).Count -eq 1
 $cv5Ok = ($rC5.Code -eq 0) -and $hasInner -and ($avaloniaEntries -eq 0) -and ($rSlash.Code -eq 0) -and $slashEligible
 Check "CV" "CV5 nested types: vm-candidates lists NestedLib.Holder+Inner::Twice (exit 0), no Avalonia.Fake entry; 4A accepts NestedLib.Holder/Inner (report-only exit 0, row eligible)" $cv5Ok ("candidates " + $nestList.Count + ", Avalonia entries " + $avaloniaEntries + ", 4A slash exit " + $rSlash.Code + ", eligible row " + $slashEligible)
-
 # ---------- CV6 and CV7: members with reason XAML (Avalonia's XAML compiler) and CGEN (CompilerGenerated types) ----------
 # The candidate list is built from the protected DLL, where Obfuscar has renamed these members, so the check
 # uses the 4A reasons, not the names (names compare with -ceq: Obfuscar renames A and a apart). Expected: 7 XAML rows (3 populate, 3 trampoline, 1 DynamicSetters member),
@@ -401,6 +400,7 @@ if (-not (Test-Path -LiteralPath $cdPlain6)) {
     $cv7Ok = ($rCv6c.Code -eq 0) -and ($cgenRows.Count -ge 1) -and ($cgenListed -eq 0)
     Check "CV" "CV7 protected ComplexDemo: CGEN rows exist (renamed compiler-generated types) and none is listed" $cv7Ok ("CGEN rows " + $cgenRows.Count + ", listed " + $cgenListed)
 }
+
 
 # ---------- protect with --vm: V6, V8, V9 (success path) ----------
 $vmFile = $candFile1
