@@ -1,6 +1,6 @@
 # Module 4A — .NET 8 IL 虚拟化（方法体改写为自定义解释器）· 规格文档
 
-> 状态：**STEP 4 功能代码完成（2026-12-20），基准无 FAIL（53 项 PASS，0 FAIL，1 NOT RUN：F03）；D 组于 2026-12-21 用 -RunUi 运行（加入 `<Optimize>` 之前），D01–D04 全部 PASS；2026-12-23 在加入之后重跑，D01–D04 全部 PASS。** D1–D11 已按推荐确认；D12 留空；D13 (b) 已确认，`CompareTo` 排除。STEP 4 的偏离与结果见第 15 节。**已提交；STEP 6 自审完成；STEP 8 DeepSeek 完成，Opus 跳过。** 验证结果见第 14 节。
+> 状态：**STEP 4 功能代码完成（2026-12-20），基准无 FAIL（53 项 PASS，0 FAIL，1 NOT RUN：F03）；D 组于 2026-12-21 用 -RunUi 运行（加入 `<Optimize>` 之前），D01–D04 全部 PASS；2026-12-23 在加入之后重跑，D01–D04 全部 PASS。** D1–D11 已按推荐确认；D12 留空；D13 (b) 已确认，`CompareTo` 排除。STEP 4 的偏离与结果见第 15 节。**已提交；STEP 6 自审完成；STEP 8 外部审查完成，另一轮审查跳过。** 验证结果见第 14 节。
 > 编号 `4A` 已确认（D10）。AsmResolver 已确认（D1）。
 > 用途：保护目标方自有的 .NET 8 程序。不做反调试、反篡改、反检测（同 Module 3A §1）。
 
@@ -453,7 +453,7 @@ ret
 - **G02**：未改写方法仍引用的字面量，其 UTF-16 副本保留在元数据堆中（第 12 节已知限制）。
 - **未运行**：F03（目标程序未收到）。
 - **D 组的运行时**：2026-12-21 的 D 组 PASS 是在加入 `<Optimize>true</Optimize>` 之前得到的。2026-12-23 在加入之后重跑（经用户同意，`-RunUi`，0 FAIL，只剩 F03 未运行），D01–D04 全部 PASS。
-- **未做**：STEP 8 中的 Claude（Opus）交叉审查（2026-12-21 起暂不做）。STEP 6 自审与 STEP 8 的 DeepSeek 审查已完成。
+- **未做**：STEP 8 中的另一轮交叉审查（2026-12-21 起暂不做）。STEP 6 自审与 STEP 8 的外部审查已完成。
 - **未覆盖**：实例方法带参数时的 `ldarg` 索引（夹具只有无参的实例方法 `InstanceField`，`ArgIndex` 的实例方法分支只被 `this` 覆盖）；跨程序集的 `skipVisibility`；fault 处理器；`no.` 前缀；`foreach` 结构体枚举器；Avalonia 目标程序。
 - **两遍法 token 稳定性**：加入新引用与资源后，基准 A15–A17、B 组、I 组都通过，即 pass 2 的 holder token 与 blob 内 token 一致（第 8 步校验同时检查）。
 - **Verify 对 TypeSpecification 不检查名字**：`BlobEncoder.NameOf` 与 `Verify.CheckRef` 对 TypeSpecification 都固定返回空串，所以类型规格的名字和泛型参数个数不被检查。Verify 只检查它是否解析为 TypeSpecification、token 是否在持有者集合内。运行时 `Blob.ResolveRef` 对空名字跳过名字比较（`name.Length != 0`），所以 TypeSpecification 在两侧都没有名字检查。风险低（引用由本程序生成，且 token 由两遍法固定），但它是检查上的缺口，记为已知限制。
@@ -462,8 +462,8 @@ ret
 
 - **ldvirtftn 指向泛型方法**（`runtime/Sites.cs`，`ResolveVirtual`）：原实现接口分支用实例化的方法去比较接口映射中的开放定义，误报“未实现”；类分支返回开放的泛型定义，创建委托时失败（`ArgumentException`）。现在两个分支都按泛型定义比较，并用 `MakeGenericMethod` 把选中的实现实例化为同一组类型参数。
 - **基准**：`Fixture.Dispatch`（`GenericVirtual`：类覆盖与继承的基类实现；`GenericInterface`：接口方法）；golden 行 `dispatch-virtual: 25`、`dispatch-interface: 28`；I06（两个方法被改写）、I07（protected 输出与 plain 相同）。修复前 I07 失败，修复后通过。
-- **其它自审修改**（已按 DeepSeek 摘录与自审逐条核对，多数意见不成立）：异常分发按 CLR 两遍顺序（`runtime/Interp.cs`，`Handle`）；D13 窄规则增加地址类型检查，窗口 (i, call] 内不得有分支目标或 try/handler 边界（`Narrow.cs`）；两遍法引用表按对象身份去重（`Encode.cs`）；Verify 检查每个引用的 token 在输出中可解析，且种类、名字、泛型参数个数一致（`Verify.cs`）；输入已含 `BsVmRefs` 类型或 `BsVm.Blobs.bin` 资源时拒绝（退出码 65，`Program.cs`）。
-- **未覆盖**：输入保留名拒绝、D13 的类型与窗口检查没有专门的基准用例（只有正例 I01–I03 与负例 I04–I05 间接覆盖）。Claude Opus 5.5 的交叉审查未做。
+- **其它自审修改**（已按外部审查摘录与自审逐条核对，多数意见不成立）：异常分发按 CLR 两遍顺序（`runtime/Interp.cs`，`Handle`）；D13 窄规则增加地址类型检查，窗口 (i, call] 内不得有分支目标或 try/handler 边界（`Narrow.cs`）；两遍法引用表按对象身份去重（`Encode.cs`）；Verify 检查每个引用的 token 在输出中可解析，且种类、名字、泛型参数个数一致（`Verify.cs`）；输入已含 `BsVmRefs` 类型或 `BsVm.Blobs.bin` 资源时拒绝（退出码 65，`Program.cs`）。
+- **未覆盖**：输入保留名拒绝、D13 的类型与窗口检查没有专门的基准用例（只有正例 I01–I03 与负例 I04–I05 间接覆盖）。另一轮交叉审查未做。
 
 ### 15.8 生成代码的候选过滤（2026-12-30）
 

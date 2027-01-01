@@ -410,7 +410,7 @@ if (-not $moduleBuilt) {
     $r = Invoke-Module $man "C:\"
     Check "A" "A25 config path is a drive root (no directory part): exit 73" ($r.Code -eq 73) "exit $($r.Code)"
 
-    # Added after the DeepSeek cross-review: the config path must not be the input binary itself.
+    # Added after the external cross-review: the config path must not be the input binary itself.
     $d = Join-Path $aRoot "a26"; $man = Join-Path $d "manifest.json"
     $in26 = Join-Path $d "Sample.dll"
     Write-Text $in26 "ORIGINAL-INPUT"

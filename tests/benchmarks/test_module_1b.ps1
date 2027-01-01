@@ -147,26 +147,26 @@ $h1 = if (Test-Path $crA)  { (Get-FileHash $crA  -Algorithm SHA256).Hash } else 
 $h2 = if (Test-Path $crA2) { (Get-FileHash $crA2 -Algorithm SHA256).Hash } else { '' }
 Check '8. 同一输入两次输出逐字节相同' (($h1 -ne '') -and ($h1 -eq $h2)) "h1=$h1 h2=$h2"
 
-# --- 标准 9：输入与输出为同一文件 → 拒绝（退出码 64），且输入清单不被改动（DeepSeek 审查项 3）---
+# --- 标准 9：输入与输出为同一文件 → 拒绝（退出码 64），且输入清单不被改动（外部审查项 3）---
 $beforeHash = (Get-FileHash $skipJson -Algorithm SHA256).Hash
 $r6 = Invoke-1B $skipJson $skipJson
 $afterHash = (Get-FileHash $skipJson -Algorithm SHA256).Hash
 Check '9a. 输入与输出相同：退出码 64' ($r6.Code -eq 64) "exit=$($r6.Code)"
 Check '9b. 输入与输出相同：清单内容未被改动' ($beforeHash -eq $afterHash)
 
-# --- 标准 10：input.path 不是绝对路径 → 退出码 65（DeepSeek 审查项 7）---
+# --- 标准 10：input.path 不是绝对路径 → 退出码 65（外部审查项 7）---
 $relJson = Join-Path $work 'relative.json'
 [IO.File]::WriteAllText($relJson, $base.Replace($samplePathJson, 'relative/sample.dll'), $utf8)
 $r7 = Invoke-1B $relJson (Join-Path $work 'rel.crproj')
 Check '10. input.path 不是绝对路径：退出码 65' ($r7.Code -eq 65) "exit=$($r7.Code)"
 
-# --- 标准 11：assemblies 不是数组 → 退出码 65，结构错误不静默跳过（DeepSeek 审查项 6）---
+# --- 标准 11：assemblies 不是数组 → 退出码 65，结构错误不静默跳过（外部审查项 6）---
 $badJson = Join-Path $work 'badschema.json'
 [IO.File]::WriteAllText($badJson, $base.Replace('"assemblies": [', '"assemblies": "bad", "_unused": ['), $utf8)
 $r8 = Invoke-1B $badJson (Join-Path $work 'bad.crproj')
 Check '11. assemblies 不是数组：退出码 65' ($r8.Code -eq 65) "exit=$($r8.Code)"
 
-# --- 标准 12：命名空间含连续 "---"，注释仍为合法 XML 且不含 "--"（DeepSeek 审查项 9）---
+# --- 标准 12：命名空间含连续 "---"，注释仍为合法 XML 且不含 "--"（外部审查项 9）---
 $dashJson = Join-Path $work 'dash.json'
 [IO.File]::WriteAllText($dashJson, $base.Replace('"namespace": "Avalonia.Controls.Internal"', '"namespace": "Avalonia.---x"'), $utf8)
 $crE = Join-Path $work 'dash.crproj'
