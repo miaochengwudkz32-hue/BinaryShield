@@ -1,5 +1,5 @@
 # Benchmark for the Linux package (spec: src\dotnet\linux_package\spec.md; decisions L1-L4 confirmed 2026-12-22).
-# Written before the feature code (STEP 2 of CLAUDE.md). Until src\dotnet\linux_package\build_linux_package.ps1
+# Written before the feature code (development step 2). Until src\dotnet\linux_package\build_linux_package.ps1
 # exists, B0 and every P check FAIL (no package is produced) and P6 is NOT RUN.
 # Files are written to a temp folder. The UI screenshots go to tests\dotnet8_avalonia\out\linux_package_ui (only with -RunUi).
 #

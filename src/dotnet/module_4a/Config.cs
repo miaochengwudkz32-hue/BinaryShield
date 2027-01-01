@@ -101,7 +101,7 @@ namespace BsVm.Rewriter
 
     internal static class Rules
     {
-        // Spec section 3 and CLAUDE.md "Avalonia rule". The same expression as Module 2A, with \z.
+        // Spec section 3 and the Avalonia rule. The same expression as Module 2A, with \z.
         public static readonly Regex AvaloniaNamespace = new Regex(@"^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z", RegexOptions.CultureInvariant);
         public static readonly Regex AvaloniaAssembly = new Regex(@"^Avalonia(\..*)?$", RegexOptions.CultureInvariant);
 

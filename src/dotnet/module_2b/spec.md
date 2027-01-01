@@ -210,7 +210,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 
 ## 14. 不在本模块范围
 
-- 原生程序（3A/3B/3C）。`bs.exe` 对原生 PE 返回 65；原生 PE 由 `module_3a.exe` 单独处理。决定（2026-12-24，用户委托）：不把 3A 接入 `bs.exe`；v1.0 的“所有目标”指 .NET 程序。目标程序若有自己的原生 PE，再重新评估（CLAUDE.md 的 W3）。
+- 原生程序（3A/3B/3C）。`bs.exe` 对原生 PE 返回 65；原生 PE 由 `module_3a.exe` 单独处理。决定（2026-12-24，用户委托）：不把 3A 接入 `bs.exe`；v1.0 的“所有目标”指 .NET 程序。目标程序若有自己的原生 PE，再重新评估。
 - Linux 打包与运行。
 - 目标程序的测试。
 - Obfuscar 的 `SkipType`、`SkipMethod` 等细粒度规则。
@@ -233,7 +233,7 @@ bs protect <输入.dll|exe> --out <输出目录> [--confuser <Confuser.CLI.exe>]
 ### 16.1 为什么要做
 
 - 2026-12-20 的测试（一个第三方桌面程序的运行目录，顶层 224 个 DLL）：`bs protect` 只能处理单个 DLL，只保护了启动器 DLL（9 个类型），其余 223 个依赖原样复制，没有被保护（2A 第 14.1–14.2 节）。
-- 目标程序是完整的 Avalonia 运行目录（CLAUDE.md 的 W4）。没有目录输入，`bs protect` 无法保护它的大部分 DLL。
+- 目标程序是完整的 Avalonia 运行目录。没有目录输入，`bs protect` 无法保护它的大部分 DLL。
 
 ### 16.2 输入
 
@@ -300,7 +300,7 @@ bs protect <输入目录> --out <输出目录> [--exclude <glob>]... [--obfuscar
 | 73 | 无法写入 `--out` |
 | 75 | Obfuscar 失败、超时或无法启动；列出 2A、第 6 步 1A、第 7 步 2A、第 8 步 Obfuscar、第 10 步复核 1A 超时或无法启动（2026-12-24）；复核的 1A 超时或无法启动（此时删除 `out\protected`） |
 
-注意：目录模式下，2A 的退出码 75 表示"1A 失败"，不是"外部工具失败"。2B 必须把它映射为 70。否则调用方会误以为 Obfuscar 出错（CLAUDE.md 的已知风险）。
+注意：目录模式下，2A 的退出码 75 表示"1A 失败"，不是"外部工具失败"。2B 必须把它映射为 70。否则调用方会误以为 Obfuscar 出错。
 
 ### 16.7 `bs-report.json`（目录模式）
 
@@ -589,4 +589,4 @@ bs vm-candidates <受保护.dll> --out <输出目录> [--bin-dir <目录>]
 2. 写基准 `tests/benchmarks/test_module_2b_vm.ps1`（STEP 2，验收标准 18.9）。
 3. 4A 的 Q2 修改与测试 A19（进行中，单独基准）。
 4. 写 2B 代码（18.4、18.8），运行全部基准（STEP 5）。
-5. 更新 `deploy.ps1`、USAGE.md、CLAUDE.md。
+5. 更新 `deploy.ps1`、USAGE.md。

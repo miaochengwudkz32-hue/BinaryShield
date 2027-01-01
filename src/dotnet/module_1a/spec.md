@@ -115,7 +115,7 @@ UTF-8 编码的合法 JSON。建议结构如下（字段名可在确认阶段调
 
 - 命名空间以 `Avalonia.` 开头 → `skip: true`。
 - 命名空间正好等于 `Avalonia`（无点）→ 同样 `skip: true`（建议一并覆盖，见第 7 节待确认项）。
-- 命名空间正好等于 `CompiledAvaloniaXaml`，或以 `CompiledAvaloniaXaml.` 开头 → `skip: true`（**2026-11-20 修订**：与 CLAUDE.md 的 Avalonia 规则一致。此前 1A 漏了这一条，而 2A 和 1B 都已排除它）。
+- 命名空间正好等于 `CompiledAvaloniaXaml`，或以 `CompiledAvaloniaXaml.` 开头 → `skip: true`（**2026-11-20 修订**：与 Avalonia 规则一致。此前 1A 漏了这一条，而 2A 和 1B 都已排除它）。
 - 不应被排除的陷阱：`AvaloniaApp`、`CompiledAvaloniaXamlHelper`、`MyApp.Avalonia` 必须 `skip: false`（只匹配精确名字或点分子命名空间，不做前缀匹配）。
 - 被跳过的类型：其方法与字符串**照常列出**，但 `skip: true`；后续任何模块在任何情况下都不得对其做转换。
 - 嵌套类型（`Outer/Inner`）：元数据中没有自己的命名空间。按第 11 节取最外层类型的命名空间判断 `skip`（2026-12-23 修复）。

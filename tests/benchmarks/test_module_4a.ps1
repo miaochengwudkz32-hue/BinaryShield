@@ -805,7 +805,7 @@ if (-not $toolPresent) {
         if ($rep.summary.selected -eq $rows.Count -and $rep.summary.eligible -eq $elig -and $rep.summary.excluded -eq $exc) { Ok ('selected ' + $rows.Count) } else { Bad ('summary ' + ($rep.summary | ConvertTo-Json -Compress)) }
     }
 
-    Skip-Check 'F03' 'coverage on the target program (.NET 8)' 'target program not received yet (CLAUDE.md, 2026-12-20)'
+    Skip-Check 'F03' 'coverage on the target program (.NET 8)' 'target program not received yet (2026-12-20)'
 
     # ---------- G: static ----------
     if (-not (Test-Path -LiteralPath $protDll)) {

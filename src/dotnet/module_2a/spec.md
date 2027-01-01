@@ -71,7 +71,7 @@
 - `Avalonia*` 会匹配 `AvaloniaApp47`。应用自己的命名空间如果以 `Avalonia` 开头，就会被误排除。这与 2026-11-02 的记录一致。
 - `Avalonia.*` 只匹配以 `Avalonia.` 开头的命名空间，**不匹配** `Avalonia` 本身，所以还需要单独一条精确规则。
 
-因此采用四条规则：`Avalonia`、`Avalonia.*`、`CompiledAvaloniaXaml`、`CompiledAvaloniaXaml.*`，与 Avalonia 规则（`CLAUDE.md`）一致。
+因此采用四条规则：`Avalonia`、`Avalonia.*`、`CompiledAvaloniaXaml`、`CompiledAvaloniaXaml.*`，与 Avalonia 规则一致。
 等价的单条正则写法是 `rx="^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z"`（决定点 A）。
 
 **`SkipNamespace` 的效果**：上游源码中，类型的改名判断（`ShouldSkip(TypeKey, …)`）和字符串隐藏判断（`ShouldSkip(method.TypeKey, TypeAffectFlags.AffectString, …)`）都先检查命名空间。因此排除后，该命名空间的类型既不改名，其方法里的字符串也不被隐藏，效果与 1B 的"移除全部保护项"对应。
@@ -370,7 +370,7 @@
 - **2A 不再只读清单**：目录模式会启动外部进程 `module_1a.exe`。新的失败方式包括 1A 缺失、1A 失败、超时（未设超时，同 2B 的已知限制）。
 - **Obfuscar 多模块**：跨模块的引用改名，以及反射（ReactiveUI、Prism、DI）依赖的类型名，只能在真实应用上验证。基准的端到端测试只覆盖小夹具。
 - **Avalonia 程序集在多模块配置中的行为**：基准 D8 只检查 1A 的 skip 标记，不检查 Obfuscar 的实际输出。Obfuscar 对它们的改动需要在端到端中确认。
-- **Obfuscar 不隐藏 `const` 字符串（2026-12-20 实测；限制来自 Obfuscar，不是 2A 或目录模式）**：Obfuscar 的字符串隐藏只处理 IL 中的 `ldstr`。`const string` 的值存放在元数据的 Constant 表中，不会被隐藏，保护后的 DLL 仍能用字节搜索找到明文。证据：同一个 DLL，`const` 版本的明文仍然存在；改为 `static readonly` 后明文消失；对 `const` 版本加 `HideStrings=true` 或把 `KeepPublicApi` 改为 false，结果都不变；清单模式（未改动的 2A）同样存在。对策：2A 不自己实现字符串加密（CLAUDE.md 禁止）。目标程序中若有敏感的 `const` 字符串，需要单独评估。基准 fixture 因此改用 `static readonly`，E5b 测的是 Obfuscar 实际隐藏的范围。
+- **Obfuscar 不隐藏 `const` 字符串（2026-12-20 实测；限制来自 Obfuscar，不是 2A 或目录模式）**：Obfuscar 的字符串隐藏只处理 IL 中的 `ldstr`。`const string` 的值存放在元数据的 Constant 表中，不会被隐藏，保护后的 DLL 仍能用字节搜索找到明文。证据：同一个 DLL，`const` 版本的明文仍然存在；改为 `static readonly` 后明文消失；对 `const` 版本加 `HideStrings=true` 或把 `KeepPublicApi` 改为 false，结果都不变；清单模式（未改动的 2A）同样存在。对策：2A 不自己实现字符串加密（项目规则禁止）。目标程序中若有敏感的 `const` 字符串，需要单独评估。基准 fixture 因此改用 `static readonly`，E5b 测的是 Obfuscar 实际隐藏的范围。
 - **嵌套类型的检查盲区（复核发现，2026-12-23 已修复）**：修复前，1A 对嵌套类型报告 `namespace=""`、`skip=false`，2A 的一致性检查因此不覆盖它们。修复后 1A 取最外层类型的命名空间（见 1A 规格第 11 节），嵌套类型与顶层类型一样参与检查。2A 的代码没有改：对 `skip:true` 且 `namespace` 为空的类型，2A 仍以退出码 65 拒绝。Obfuscar 按外层类型的命名空间处理它们（测试中嵌套于 `Avalonia.Fake.Outer` 的 `InnerSecret` 名字被保留）。
 - **`*.exe` 被静默忽略（复核发现，已知限制）**：目录模式只列出 `*.dll`；目录中的 `.exe` 不出现在纳入或跳过列表中（实测：`Tiny.exe` 未被列出）。对 .NET 8 的 apphost 影响小。
 - **`--exclude` 模式的回溯（复核发现，已知限制）**：`GlobMatch` 把通配符转成正则，连续的 `*` 会造成指数级回溯。实测：40 字符文件名，5 个 `*` 约 16 ms，6 个约 124 ms，7 个约 690 ms；60 字符文件名，6 个 `*` 约 1.4 s，7 个约 11.4 s。只有操作者传入的模式会触发，结果是变慢，不是输出错误。改为迭代的通配符匹配即可消除，未改。

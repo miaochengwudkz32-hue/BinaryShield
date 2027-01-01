@@ -79,7 +79,7 @@ $avTypes = @($types | Where-Object { $_.namespace -eq 'Avalonia' -or $_.namespac
 $avBad   = @($avTypes | Where-Object { -not $_.skip })
 Check '4. 所有 Avalonia 命名空间 skip=true' (($avTypes.Count -ge 1) -and ($avBad.Count -eq 0)) "Avalonia 类型 $($avTypes.Count) 个, 违规 $($avBad.Count) 个"
 
-# --- 第二份样本：CompiledAvaloniaXaml 规则（与 Avalonia 规则一致，见 CLAUDE.md）---
+# --- 第二份样本：CompiledAvaloniaXaml 规则（与 Avalonia 规则一致）---
 $xamlTypes = @()
 if (-not (Test-Path $sampleXaml)) {
     Check '5. CompiledAvaloniaXaml 与 CompiledAvaloniaXaml.* 命名空间 skip=true' $false "缺少样本 sample_xaml.dll（用 csc 由 sample_xaml_src.cs 编译）"

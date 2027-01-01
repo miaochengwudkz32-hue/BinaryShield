@@ -1,5 +1,5 @@
 // Module 1A test sample (second sample) -- compiled by csc into sample_xaml.dll.
-// Covers the CompiledAvaloniaXaml part of the Avalonia rule (CLAUDE.md, "Avalonia rule"):
+// Covers the CompiledAvaloniaXaml part of the Avalonia rule:
 //   - namespace exactly "CompiledAvaloniaXaml"        -> skip:true
 //   - namespace starting with "CompiledAvaloniaXaml."  -> skip:true
 // Trap namespaces (must stay skip:false, they belong to the application):

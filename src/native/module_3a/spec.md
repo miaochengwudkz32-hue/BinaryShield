@@ -1,7 +1,7 @@
 # Module 3A — PE 原生字符串保护 · 规格文档（STEP 1，修订稿）
 
 > 状态：STEP 2 基准已写（`tests/benchmarks/test_module_3a.ps1`，待确认）。STEP 3：LIEF 1.0.0 源码已下载并用 MinGW 构建，PE 解析门槛通过；反汇编门槛未通过（见第 2.2 节）。Capstone 5.0.9 已采用，门槛 2 通过（第 2.3 节）。**未写功能代码。** 安全评审报告 `security_review.md`；COFF 符号表处理第 5.2 节第 11 步；解码桩模板 `stub_template.md`（2026-11-20 复核通过；生成器约束见第 5.3 节）。
-> 依据：范围决定 C（2026-11-20，用户确认）；`CLAUDE.md` 范围已同日修改。
+> 依据：范围决定 C（2026-11-20，用户确认）；项目范围已同日修改。
 > 分支：`module-3a-spec`（2026-12-04 以快进方式合并到 `main`）。
 >
 > **进入 STEP 4（写功能代码）前必须完成安全评审**（见第 9 节）。调研报告 `docs/research/native_string_protection.md` 第 5 节对选项 C 的要求。
@@ -10,7 +10,7 @@
 
 | 项 | 决定 | 来源 |
 |---|---|---|
-| 范围 | 选 C：允许自研 PE 级字符串加密。`CLAUDE.md` 范围改为"优先包装现有工具，无合适工具时可自研"。 | 用户，2026-11-20 |
+| 范围 | 选 C：允许自研 PE 级字符串加密。项目范围改为"优先包装现有工具，无合适工具时可自研"。 | 用户，2026-11-20 |
 | 语言 | 核心逻辑用 C。LIEF 调用放在一层 C++ 包装层，对外暴露 C 接口（`extern "C"`）。 | 用户同意。LIEF 没有 C 接口（第 2 节） |
 | Avalonia 原生库 | 排除：输出字节必须与输入一致。 | 用户同意 |
 | Capstone | **采用 Capstone 5.0.9（2026-11-20）。** LIEF 的反汇编属于 LIEF Extended，公开源码包没有（见第 2.2 节）。Capstone 为 BSD 许可，已登记到 `dependencies.md`。 | 门槛 2 结果；用户授权 |
@@ -210,7 +210,7 @@ module_3a.exe <输入 PE> <输出 PE>
 
 理由：这些库来自第三方，通过导出名和 P/Invoke 被调用。改动字符串或入口可能破坏它们的加载。
 
-这是对 `CLAUDE.md` Avalonia 规则的扩展。原规则只针对托管命名空间。已同步写入 `CLAUDE.md` 的 Avalonia 规则（2026-11-20）。排除按文件名精确匹配，且先于 DLL 拒绝判断：名称匹配的文件原样复制（退出码 0），不论是否为 DLL。
+这是对 Avalonia 规则的扩展。原规则只针对托管命名空间。已同步写入 Avalonia 规则（2026-11-20）。排除按文件名精确匹配，且先于 DLL 拒绝判断：名称匹配的文件原样复制（退出码 0），不论是否为 DLL。
 
 ## 7. 决定点
 
@@ -326,13 +326,13 @@ module_3a.exe <输入 PE> <输出 PE>
 - B 组使用 TLS 回调已清空的测试副本（基准 G0.15，`out\fx_notls\`）。原因：MinGW CRT 为每个 gcc 生成的 EXE 自动添加两个 TLS 回调（`__dyn_tls_init`、`__dyn_tls_dtor`），而含 TLS 回调的 EXE 按决定 I 拒绝（65）。测试副本只把 TLS 目录的 AddressOfCallBacks 清零，代码与数据不变。拒绝行为仍用真实回调的 `tls_dll.dll` 测试（A8）。
 - 基准脚本在 STEP 2 写，并等待确认后才写功能代码。
 
-## 11. 与 CLAUDE.md 的一致性
+## 11. 与项目规则的一致性
 
 | 条目 | 状态 |
 |---|---|
 | 项目范围 | **已修改**（2026-11-20）：优先包装，无合适工具时可自研。 |
 | "原生侧用 C" | 核心用 C；LIEF 包装层为 C++（用户已同意）。工具链已登记到 `dependencies.md`（2026-11-20）。 |
-| Locked Dependencies：LIEF | 已在 `CLAUDE.md` 锁定；`dependencies.md` 已有 LIEF 条目（版本、来源已记，SHA256 待下载后补）。 |
+| Locked Dependencies：LIEF | 已在锁定依赖中登记；`dependencies.md` 已有 LIEF 条目（版本、来源已记，SHA256 待下载后补）。 |
 | 交付计划 v0.3 行 | **已同步**（2026-11-20）：PE 字符串保护（Module 3A）。 |
 | 仓库结构：`module_3a` | **已同步**（2026-11-20）：PE string protection（LIEF，Windows x64）。 |
-| Avalonia 规则 | 原生库排除已写入 `CLAUDE.md` 的 Avalonia 规则（2026-11-20）。 |
+| Avalonia 规则 | 原生库排除已写入 Avalonia 规则（2026-11-20）。 |

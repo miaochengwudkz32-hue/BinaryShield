@@ -1,5 +1,5 @@
 # Benchmark for Module 2B, folder input (bs protect <folder>; spec section 16).
-# Written before the feature code (STEP 2 of CLAUDE.md). Until the feature is built, the checks that
+# Written before the feature code (development step 2). Until the feature is built, the checks that
 # depend on it FAIL. This script does not change anything under src\.
 #
 #   Group DR  refusals that need no protection (spec 16.6): 64, 65, 66, 73; --out is not created.

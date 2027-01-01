@@ -4,7 +4,7 @@
 
 ## 1. 目的
 
-目标程序要在 Linux 上运行（CLAUDE.md 的 Linux 部署计划，前提 3）。该前提指出：Windows 专用的 P/Invoke、注册表访问和反斜杠路径，现有的静态检查（Module 1A、ctor_param_check）都不检测，需要人工复核，或在 Linux 上运行才能发现。
+目标程序要在 Linux 上运行（Linux 部署计划，前提 3）。该前提指出：Windows 专用的 P/Invoke、注册表访问和反斜杠路径，现有的静态检查（Module 1A、ctor_param_check）都不检测，需要人工复核，或在 Linux 上运行才能发现。
 
 本工具只读取程序集的 IL 元数据，把这三类用法列出来，供人工复核。它不修改输入，也不判断程序在 Linux 上是否一定会失败。
 

@@ -132,7 +132,7 @@
 
 **需求**（你在研究任务中给出的目标方原始需求）：代码混淆、字符串加密、虚拟化。
 
-**当前方案（.NET 8 路线）**：1A → 2A → Obfuscar 3.0.0-beta.22。保护项：改名（SkipNamespace 排除 Avalonia），字符串隐藏（Obfuscar 默认 HideStrings）。CLAUDE.md 的 Linux 部署计划记录：Obfuscar 的"protection set is much thinner (mainly renaming and string hiding), so .NET 8 targets get less protection"。
+**当前方案（.NET 8 路线）**：1A → 2A → Obfuscar 3.0.0-beta.22。保护项：改名（SkipNamespace 排除 Avalonia），字符串隐藏（Obfuscar 默认 HideStrings）。Linux 部署计划记录：Obfuscar 的"protection set is much thinner (mainly renaming and string hiding), so .NET 8 targets get less protection"。
 
 （.NET Framework 路线使用 ConfuserEx 1.6.0 的完整保护，但目标程序是 .NET 8，这条路线不适用。）
 

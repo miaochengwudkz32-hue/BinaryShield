@@ -229,7 +229,7 @@ namespace BinaryShield.Module1A
             return S(outer.Namespace);
         }
 
-        // Avalonia rule (CLAUDE.md): exactly "Avalonia" or "Avalonia.*", and exactly "CompiledAvaloniaXaml"
+        // Avalonia rule: exactly "Avalonia" or "Avalonia.*", and exactly "CompiledAvaloniaXaml"
         // or "CompiledAvaloniaXaml.*". Matching is case-sensitive, as .NET namespaces are.
         // Names that merely start with these words (e.g. "AvaloniaApp") are NOT excluded.
         private static bool IsExcluded(string ns)

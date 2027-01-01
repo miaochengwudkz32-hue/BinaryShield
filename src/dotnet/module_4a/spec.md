@@ -28,7 +28,7 @@
 
 ## 2. 现有方案调研（STEP 3 初步）
 
-依据 CLAUDE.md 的规则"已有合适工具时不自研 IL transformation"，以及全局规则"先查 GitHub"，做了一轮检索（英文与中文关键词，`gh`，2026-12-20）。
+依据项目规则"已有合适工具时不自研 IL transformation"，以及全局规则"先查 GitHub"，做了一轮检索（英文与中文关键词，`gh`，2026-12-20）。
 
 | 项目 | 许可证（GitHub 识别） | 最后更新 | 结论 |
 |---|---|---|---|
@@ -39,7 +39,7 @@
 | `cezacs1/DynamicMachine` | 无 | 2025-03-27 | 3★，无许可证，仅供阅读。 |
 | 商业保护工具（如 .NET Reactor、Agile.NET） | 闭源 | — | 本次未调研功能、许可与价格。如需比较，另行决定。 |
 
-**结论**：没有找到同时满足"MIT / Apache-2.0 / BSD、支持 .NET 8、仍在维护"的 IL 虚拟化工具。按 CLAUDE.md 的例外规则（2026-11-20 决定：无合适工具时可自研），建议自研（D2）。
+**结论**：没有找到同时满足"MIT / Apache-2.0 / BSD、支持 .NET 8、仍在维护"的 IL 虚拟化工具。按项目的例外规则（2026-11-20 决定：无合适工具时可自研），建议自研（D2）。
 
 **AsmResolver 核实**：MIT；1147★；最后推送 2026-12-20；最新 release v6.1.0（2026-11-06）；README 写明库本身以 .NET 8.0 为目标框架之一，并且单元测试会读取多个 .NET 运行时目标的二进制。**它读取目标方 .NET 8 程序集的实际表现，在 STEP 3 用真实程序集核实。**
 
@@ -73,7 +73,7 @@ module_4a.exe <输入程序集> <vm.json> <输出目录> [--report-only]
 `type` 为完整类型名，`method` 为方法名；两者都支持 `*` 和 `?` 通配符。嵌套类型可以写成 1A 的形式（`Outer/Inner`）或 4A 报告里的形式（`Outer+Inner`），两者等价。
 
 **硬规则（`vm.json` 不能覆盖）**
-- 命名空间匹配 `^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z` 的类型永远不改写。白名单选中了这些类型 → 退出码 65，不静默忽略。（与 Module 2A、CLAUDE.md 的 Avalonia 规则一致。）
+- 命名空间匹配 `^(Avalonia|CompiledAvaloniaXaml)(\..*)?\z` 的类型永远不改写。白名单选中了这些类型 → 退出码 65，不静默忽略。（与 Module 2A 的 Avalonia 规则一致。）
 - 程序集名匹配 `^Avalonia(\..*)?$`（即 `Avalonia`、`Avalonia.Controls` 等框架程序集）→ 拒绝，退出码 65。`AvaloniaApp.dll` 不在此列。
 - 非 .NET 8、非托管、目标框架不明 → 65。
 - `vm.json` 的每条规则都必须至少匹配输入程序集中的一个方法。只要有一条规则匹配不到（例如拼写错误），即使其他规则能匹配，也退出码 65：每条未匹配的规则在标准错误输出一行，不写任何文件（`--report-only` 同样）。（A19 测试。）
@@ -290,8 +290,8 @@ ret
 
 | 编号 | 问题 | 推荐 | 理由 |
 |---|---|---|---|
-| D1 | 库：AsmResolver（你指定）还是 dnlib（已锁定） | **AsmResolver** | 你指定；MIT；仍在维护（2026-12-20 推送，v6.1.0）。代价：项目里有两个 IL 库，需更新 `dependencies.md`（CLAUDE.md 规则 10）。dnlib 也能写回，但**本项目尚未验证过写回**；若只想避免第二个库，可改用 dnlib。 |
-| D2 | 自研还是复用 | **自研**，借鉴 KoiVM 的设计思路，不复制代码 | 第 2 节未找到合适工具，按 2026-11-20 的例外规则可自研。**这是 CLAUDE.md "不自研 IL transformation" 的范围决定，需要你确认。** |
+| D1 | 库：AsmResolver（你指定）还是 dnlib（已锁定） | **AsmResolver** | 你指定；MIT；仍在维护（2026-12-20 推送，v6.1.0）。代价：项目里有两个 IL 库，需更新 `dependencies.md`。dnlib 也能写回，但**本项目尚未验证过写回**；若只想避免第二个库，可改用 dnlib。 |
+| D2 | 自研还是复用 | **自研**，借鉴 KoiVM 的设计思路，不复制代码 | 第 2 节未找到合适工具，按 2026-11-20 的例外规则可自研。**这是“不自研 IL transformation”规则的范围决定，需要你确认。** |
 | D3 | 目标框架 | **仅 .NET 8** | 与 Module 2A 一致；.NET Framework 继续走 1C。 |
 | D4 | 运行时形式 | **独立 `BsVm.Runtime.dll`** | 便于单独测试。代价：多一个要交付的文件。注入同一程序集更难测试，不推荐。 |
 | D5 | 改写器的宿主 | **.NET 8**（`dotnet build`，NuGet 版本锁定，记录 SHA-512） | AsmResolver 由多个程序集组成（具体清单 STEP 3 核实），csc 手工复制 DLL 不可靠；1A 的 dnlib 只有一个 DLL。`dotnet` SDK 9.0.320 已安装，可构建 net8.0。NuGet 只在构建时使用。 |
@@ -299,8 +299,8 @@ ret
 | D7 | 管线位置 | **4A 最后运行** | 元数据 token 必须与最终程序集一致；之后不再改写。 |
 | D8 | 选中方法不合格时 | **整批失败（65）** | 静默跳过 = 以为受保护，实际没有。需要部分跳过时再加参数。 |
 | D9 | 第一版指令范围 | **按第 7 节 A、B、C 类支持，D 类排除** | 覆盖率必须用目标程序（或 ComplexDemo）测量后再调整。 |
-| D10 | 模块编号与交付版本 | **`module_4a`；在 CLAUDE.md 交付计划中新增 v0.4 行** | 当前交付计划没有这一项。也可并入 v1.0，需你定。 |
-| D11 | Avalonia 硬规则 | **沿用 2A 的正则；`vm.json` 不能覆盖** | CLAUDE.md 规则。 |
+| D10 | 模块编号与交付版本 | **`module_4a`；在交付计划中新增 v0.4 行** | 当前交付计划没有这一项。也可并入 v1.0，需你定。 |
+| D11 | Avalonia 硬规则 | **沿用 2A 的正则；`vm.json` 不能覆盖** | 项目规则。 |
 | D12 | 性能验收阈值 | **待定（留空）** | 没有阈值无法判定"UI 流畅"，需要你或目标方给出，例如允许的帧时间上升幅度。STEP 2 中 E 组只输出 INFO，直到给出 `-PerfMaxRatio`。 |
 | D13 | 值类型的取址调用（STEP 2 发现） | **已确认 (b)** | 这是覆盖率的主要风险。(a) 保持现规则：字符串拼接、`x.ToString()`、`foreach` 遍历结构体枚举器都会排除方法，目标程序的覆盖率可能很低，先用 F 组测量再决定。(b) 增加窄规则：`ldloca`、`ldarga`、`ldflda`、`ldsflda`、`ldelema` 紧跟对基元类型（`int`、`long`、`uint`、`bool`、`float`、`double` 等）的无副作用实例方法（`ToString`、`GetHashCode`、`Equals`、`CompareTo`）时，改写为按值调用，语义不变，因为这些方法不保存也不修改地址。(b) 需在 STEP 3 核实，写入第 7 节后再进入 STEP 4；基准需为其补充夹具。STEP 2 的夹具为避开此问题改用 `Helpers.S(...)`（按值传参），因此基准目前不测这条路径。**确认范围（STEP 3 核对）**：只含 `ToString()`、`GetHashCode()`、`Equals(object)` 三个 Object 虚方法在基元类型上的调用；装箱后的结果与直接调用一致（0 处不一致）。`CompareTo(int)`、`Equals(int)` 等非虚重载装箱后不能直接调用，仍按 ADDR 排除。**用户已确认（2026-12-20，STEP 4 前）：`CompareTo` 排除，不加入。** 实现状态：STEP 4 已实现并通过基准 I 组（见第 15.4 节）。 |
 
@@ -358,7 +358,7 @@ ret
 1. D13 已确认为 (b)（`CompareTo` 的范围待你确认）。D12 仍留空。
 2. STEP 2 基准已确认。当时结果：G0 全部 PASS（12 项）；A–H 为 NOT RUN（模块未实现，退出码 3）；阴性对照（直通工具）有 26 项 FAIL，G01 在内。
 3. STEP 3 已完成（第 14 节）。覆盖率测量仍需目标程序，未做。
-4. 更新 `dependencies.md`（AsmResolver、`System.Text.Json` 说明）与 `CLAUDE.md`（Locked Dependencies、交付计划）需你确认后再改。
+4. 更新 `dependencies.md`（AsmResolver、`System.Text.Json` 说明）需你确认后再改。
 
 ## 14. STEP 3 验证结果（2026-12-20）
 

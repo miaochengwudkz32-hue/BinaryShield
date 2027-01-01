@@ -71,7 +71,7 @@ namespace BinaryShield.Module2A
 
     internal static class Program
     {
-        // Avalonia 规则的正则形式（CLAUDE.md）。Obfuscar 的 rx 属性使用同一个模式。
+        // Avalonia 规则的正则形式。Obfuscar 的 rx 属性使用同一个模式。
         // 只匹配精确的 Avalonia / CompiledAvaloniaXaml，或以 "名字." 开头的子命名空间；
         // 不匹配 AvaloniaApp 之类只是以同样字样开头的应用命名空间。
         // 结尾用 \z 而不是 $：.NET 的 $ 也会匹配末尾换行之前的位置，"Avalonia\n" 会被误匹配。

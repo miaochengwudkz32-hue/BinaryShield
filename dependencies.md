@@ -129,7 +129,7 @@
 | JSON 读写（4A：vm.json、vm-report.json、deps.json） | System.Text.Json | .NET 8 框架自带 | 框架程序集，不是新增包（spec 第 5 节第 2 步） | ✅ |
 | 4A 运行时（随改写副本分发） | BsVm.Runtime | 1.0.0.0（本仓库项目，`src/dotnet/module_4a/runtime`，net8.0 类库） | 本仓库源码，无外部包 | ✅ 已编译，由 `module_4a` 复制到输出目录 |
 
-说明：`module_4a` 与 `BsVm.Runtime` 都只用于 .NET 8 程序集。CLAUDE.md 已于 2026-12-21 收录 4A 与 AsmResolver 6.1.0（锁定依赖表与模块列表）；交付计划表未为 4A 分配版本号。
+说明：`module_4a` 与 `BsVm.Runtime` 都只用于 .NET 8 程序集。锁定依赖表与模块列表已于 2026-12-21 收录 4A 与 AsmResolver 6.1.0；交付计划表未为 4A 分配版本号。
 
 ## WSL（Ubuntu 26.04.1）上的 .NET 8 运行时（2026-12-23 登记）
 
