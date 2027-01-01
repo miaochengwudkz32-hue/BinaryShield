@@ -299,6 +299,8 @@ module_1b.exe "C:\path\to\manifest.json" "C:\path\to\config.crproj"
 
 `bs.exe` 把分析和保护合成一条命令，并按程序的 .NET 版本选择工具。它位于 `dist\bs.exe`，由 `deploy.ps1` 生成，旁边已经有所需的工具。
 
+> **运行要求**：运行 `bs protect`（含 `--vm`）的 Windows 电脑需要安装 .NET 8 运行时（装 .NET 8 SDK 也可以），并且 `dotnet` 命令可用。bs.exe 通过 `dotnet` 运行 Obfuscar，4A（module_4a）也是 .NET 8 程序。
+
 ```bash
 bs.exe analyze "C:\path\to\YourApp.dll" "C:\path\to\analysis.json"
 bs.exe protect "C:\path\to\YourApp.dll" --out "C:\path\to\output" --obfuscar "C:\tools\obfuscar\GlobalTools.dll"
