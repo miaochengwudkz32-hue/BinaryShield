@@ -2,6 +2,8 @@
 
 本文件说明如何构建、运行和理解 BinaryShield。快速概览见 [README.md](README.md)。
 
+> **注意（v0.1-interim）**：第 1–12 节描述的 ConfuserEx2 / `module_1c.exe` 流程不适用于 v0.1-interim 包，因为该包不含 ConfuserEx。该版本的统一入口是 `bs.exe`，用法见第 14 节；第 13 节（Obfuscar）和第 16 节（4A）也适用。第 15 节（3A）不在本包内。
+
 BinaryShield 包含几个模块。`module_1c` 只调用 ConfuserEx2，适用于 .NET Framework 4.x 程序。`bs.exe`（第 14 节）是统一入口，它会为 .NET 8 程序调用 Obfuscar（手动方式见第 13 节）。另有两个独立模块：3A（原生 EXE 字符串保护，第 15 节）和 4A（.NET 8 IL 虚拟化，第 16 节）。
 
 ## 1. 前提条件

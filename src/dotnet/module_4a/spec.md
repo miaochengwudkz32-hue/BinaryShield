@@ -321,7 +321,7 @@ ret
 | 递归深度 | 每次 VM 调用占用多层 .NET 栈帧；`tail.` 被忽略 | 测量最大深度，记为限制 | B（深递归用例） |
 | 回调进入原生代码 | `UnmanagedCallersOnly`、函数指针、SkiaSharp 回调 | 排除 `UnmanagedCallersOnly`；普通委托回调可改写 | D（SkiaSharp 渲染） |
 | 静态构造顺序 | `.cctor` 排除；字段访问器可能改变初始化时机 | `.cctor` 排除；测试触发顺序 | B |
-| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的一个目标程序 DLL 曾被 Defender 标记（未证实是误报） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
+| 杀毒误报 | VM 化的程序集可能被启发式规则标记。2026-11-05 的一个输入 DLL（后确认不是目标程序）曾被 Defender 标记（原因未确定） | 交付前本机 Defender 扫描，并告知目标方（同 3A） | H |
 | Linux | 运行时纯托管；但 Linux 上已有未解决的 wheel 计数抖动（2026-11-12） | 用 ComplexDemo（无 wheel 检查）在 Linux 运行 | D |
 
 ## 11. 测试计划（STEP 2，已写）
